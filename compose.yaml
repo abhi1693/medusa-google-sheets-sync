@@ -6,6 +6,7 @@ services:
     working_dir: /plugin
     environment:
       MEDUSA_DISABLE_TELEMETRY: "true"
+      XDG_CONFIG_HOME: /tmp/medusa-config
       npm_config_cache: /tmp/npm-cache
     volumes:
       - .:/plugin

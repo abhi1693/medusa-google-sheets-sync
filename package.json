@@ -103,5 +103,16 @@
         ".medusa/server/src/jobs/reconcile-google-sheet.js"
       ]
     }
+  },
+  "overrides": {
+    "bullmq": {
+      "uuid": "11.1.1"
+    },
+    "glob": "14.0.7",
+    "i18next": "26.7.2",
+    "react-router-dom": "7.18.7",
+    "@rushstack/node-core-library": {
+      "ajv": "8.20.0"
+    }
   }
 }
