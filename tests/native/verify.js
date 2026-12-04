@@ -1,0 +1,648 @@
+const assert = require("node:assert/strict")
+const path = require("node:path")
+const { GoogleAuth } = require("google-auth-library")
+const { Modules } = require("@medusajs/framework/utils")
+const { createProductsWorkflow } = require("@medusajs/medusa/core-flows")
+const root = path.dirname(
+  require.resolve("@abhi1693/medusa-google-sheets-sync/package.json")
+)
+const { synchronize, status } = require(
+  path.join(root, ".medusa/server/src/sync/service")
+)
+const { applyValue, catalog } = require(
+  path.join(root, ".medusa/server/src/sync/catalog")
+)
+
+exports.default = async function verify({ container }) {
+  const service = container.resolve("googleSheetsSync")
+  assert.equal(service.config.spreadsheetId, "workbook")
+  const options = service.config
+  const sheets = new Map([[0, []]])
+  const titles = new Map([[0, "Sheet"]])
+  let trashed = false
+  let sheetsRequests = 0
+  let beforeBatch = () => {}
+  GoogleAuth.prototype.request = async function (req) {
+    if (req.url === "https://www.googleapis.com/drive/v3/files/workbook") {
+      assert.deepEqual(req.params, {
+        fields: "trashed",
+        supportsAllDrives: true,
+      })
+      return { data: { trashed } }
+    }
+    sheetsRequests++
+    if (req.url.includes(":getByDataFilter")) {
+      const tab = req.data.dataFilters[0].gridRange.sheetId
+      return {
+        data: {
+          sheets: [
+            {
+              properties: {
+                sheetId: tab,
+                title: titles.get(tab),
+                gridProperties: { rowCount: 100 },
+              },
+              data: [{ rowData: sheets.get(tab) }],
+            },
+          ],
+        },
+      }
+    }
+    if (req.url.endsWith(":batchUpdate")) {
+      beforeBatch(req.data.requests)
+      for (const r of req.data.requests) {
+        if (r.addSheet) {
+          const props = r.addSheet.properties
+          if (sheets.has(props.sheetId)) throw Error("Sheet ID already exists")
+          sheets.set(props.sheetId, [])
+          titles.set(props.sheetId, props.title)
+        }
+        if (r.copyPaste) {
+          const { source: a, destination: b } = r.copyPaste
+          const source = sheets.get(a.sheetId)
+          const count =
+            (a.endRowIndex ?? source.length) - (a.startRowIndex ?? 0)
+          const dest = sheets.get(b.sheetId)
+          for (let i = 0; i < count; i++) {
+            const values =
+              source[(a.startRowIndex ?? 0) + i]?.values.slice(
+                a.startColumnIndex,
+                a.endColumnIndex
+              ) || []
+            dest[(b.startRowIndex ?? 0) + i] = {
+              values: structuredClone(values),
+            }
+          }
+        }
+        if (r.findReplace && r.findReplace.matchCase) {
+          const { range, find, replacement } = r.findReplace
+          for (const row of sheets.get(range.sheetId))
+            if (row.values[0]?.userEnteredValue?.stringValue === find)
+              row.values[0].userEnteredValue.stringValue = replacement
+        }
+        if (r.deleteDuplicates) {
+          const id = r.deleteDuplicates.range.sheetId,
+            seen = new Set()
+          sheets.set(
+            id,
+            sheets.get(id).filter((row) => {
+              const key =
+                row.values[0]?.userEnteredValue?.stringValue?.toLowerCase()
+              if (seen.has(key)) return false
+              seen.add(key)
+              return true
+            })
+          )
+        }
+        if (r.sortRange)
+          sheets
+            .get(r.sortRange.range.sheetId)
+            .sort(
+              (a, b) =>
+                (b.values[1]?.userEnteredValue?.numberValue ?? 0) -
+                (a.values[1]?.userEnteredValue?.numberValue ?? 0)
+            )
+        if (r.insertDimension) {
+          const { sheetId, startIndex, endIndex } = r.insertDimension.range
+          sheets.get(sheetId).splice(
+            startIndex,
+            0,
+            ...Array.from({ length: endIndex - startIndex }, () => ({
+              values: [],
+            }))
+          )
+        }
+        if (r.duplicateSheet && sheets.has(r.duplicateSheet.newSheetId))
+          throw Error("Sheet ID already exists")
+        if (r.duplicateSheet)
+          titles.set(r.duplicateSheet.newSheetId, r.duplicateSheet.newSheetName)
+        if (r.duplicateSheet)
+          sheets.set(
+            r.duplicateSheet.newSheetId,
+            structuredClone(sheets.get(0))
+          )
+        if (r.updateCells?.start) {
+          const { rowIndex, columnIndex } = r.updateCells.start
+          sheets.get(0)[rowIndex].values[columnIndex] = structuredClone(
+            r.updateCells.rows[0].values[0]
+          )
+        } else if (r.updateCells) {
+          const id = r.updateCells.range.sheetId
+          if (r.updateCells.rows)
+            sheets.set(id, structuredClone(r.updateCells.rows))
+          else
+            sheets.get(id)[r.updateCells.range.startRowIndex] = { values: [] }
+        }
+        if (r.appendCells)
+          sheets
+            .get(r.appendCells.sheetId)
+            .push(...structuredClone(r.appendCells.rows))
+        if (r.deleteSheet) sheets.delete(r.deleteSheet.sheetId)
+      }
+      return { data: {} }
+    }
+    if (req.params?.fields === "sheets(properties(sheetId,title))")
+      return {
+        data: { sheets: [{ properties: { sheetId: 0, title: "Sheet" } }] },
+      }
+    if (req.params?.fields === "sheets(properties(sheetId))")
+      return {
+        data: {
+          sheets: [...sheets.keys()].map((sheetId) => ({
+            properties: { sheetId },
+          })),
+        },
+      }
+    throw Error("Unexpected Google request.")
+  }
+  const currencies = container.resolve(Modules.CURRENCY)
+  if (!(await currencies.listCurrencies({ code: ["inr"] })).length)
+    await currencies.createCurrencies({
+      code: "inr",
+      symbol: "₹",
+      symbol_native: "₹",
+      name: "Indian rupee",
+      decimal_digits: 2,
+      rounding: 0,
+    })
+  const stock = container.resolve(Modules.STOCK_LOCATION)
+  const warehouse = await stock.createStockLocations({
+    id: options.locationId,
+    name: "Warehouse",
+  })
+  assert.equal(warehouse.id, options.locationId)
+  const second = await stock.createStockLocations({ name: "Other" })
+  const inventory = container.resolve(Modules.INVENTORY)
+  const item = await inventory.createInventoryItems({ sku: "sheet-item" })
+  const profile = await container
+    .resolve(Modules.FULFILLMENT)
+    .createShippingProfiles({ name: "fixture", type: "default" })
+  const {
+    result: [product],
+  } = await createProductsWorkflow(container).run({
+    input: {
+      products: [
+        {
+          title: "Sheets native fixture",
+          status: "draft",
+          shipping_profile_id: profile.id,
+          options: [{ title: "Size", values: ["One"] }],
+          variants: [
+            {
+              sku: "001",
+              title: "One",
+              options: { Size: "One" },
+              manage_inventory: true,
+              inventory_items: [
+                { inventory_item_id: item.id, required_quantity: 1 },
+              ],
+              prices: [
+                { currency_code: "inr", amount: 100 },
+                { currency_code: "usd", amount: 20 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  })
+  const pair = { inventory_item_id: item.id, location_id: warehouse.id }
+  await inventory.createInventoryLevels([
+    { ...pair, stocked_quantity: 10 },
+    { ...pair, location_id: second.id, stocked_quantity: 7 },
+  ])
+  await inventory.createReservationItems({ ...pair, quantity: 3 })
+  await synchronize(container, "push")
+  assert.equal((await status(container)).rows, 1)
+  assert.equal(
+    sheets.get(0)[0].values[2].userEnteredValue.stringValue,
+    "Warehouse (Qty)"
+  )
+  const row = () => sheets.get(0)[1].values
+  assert.deepEqual(
+    row().map((cell) => cell.userEnteredValue),
+    [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 10 }]
+  )
+  // Run consecutive manual imports with no intervening reconciliation.
+  for (const value of [11, 12, 10]) {
+    row()[2] = { userEnteredValue: { numberValue: value } }
+    await synchronize(container, "pull")
+    const observed = (await catalog(container, options))[0]
+    const [checkpoint] = await service.listSheetSyncStates({})
+    assert.equal(
+      observed.qty,
+      value,
+      JSON.stringify({
+        value,
+        observed,
+        checkpoint: checkpoint.data.baseline,
+        issues: checkpoint.data.issues,
+      })
+    )
+  }
+  const [prior] = await catalog(container, options)
+  const pricing = container.resolve(Modules.PRICING)
+  const priceInput = (amount) => ({
+    priceSetId: prior.priceSetId,
+    prices: [{ id: prior.priceId, currency_code: "inr", amount }],
+  })
+  const listPrices = pricing.listPrices
+  let injected = false
+  pricing.listPrices = async function (filters, config, ctx) {
+    const result = await listPrices.call(this, filters, config, ctx)
+    if (ctx?.transactionManager && !injected) {
+      injected = true
+      await pricing.addPrices(priceInput(150))
+    }
+    return result
+  }
+  try {
+    await assert.rejects(
+      applyValue(container, options, prior, prior, "price", 120, null),
+      /changed during this edit/
+    )
+  } finally {
+    pricing.listPrices = listPrices
+  }
+  assert.equal((await catalog(container, options))[0].price, 150)
+  await pricing.addPrices(priceInput(100))
+  const getLevel = inventory.retrieveInventoryLevelByItemAndLocation
+  injected = false
+  inventory.retrieveInventoryLevelByItemAndLocation = async function (
+    id,
+    location,
+    ctx
+  ) {
+    const result = await getLevel.call(this, id, location, ctx)
+    if (ctx?.transactionManager && !injected) {
+      injected = true
+      await inventory.updateInventoryLevels({ ...pair, stocked_quantity: 17 })
+    }
+    return result
+  }
+  try {
+    await assert.rejects(
+      applyValue(container, options, prior, prior, "qty", 13, null),
+      /changed during this edit/
+    )
+  } finally {
+    inventory.retrieveInventoryLevelByItemAndLocation = getLevel
+  }
+  assert.equal((await catalog(container, options))[0].qty, 17)
+  await inventory.updateInventoryLevels({ ...pair, stocked_quantity: 10 })
+  const addPrices = pricing.addPrices
+  pricing.addPrices = async function (input, ctx) {
+    await container
+      .resolve(Modules.PRODUCT)
+      .updateProductVariants(prior.variantId, { sku: "RENAMED" })
+    return addPrices.call(this, input, ctx)
+  }
+  try {
+    await assert.rejects(
+      applyValue(container, options, prior, prior, "price", 130, null),
+      /reassigned/
+    )
+  } finally {
+    pricing.addPrices = addPrices
+  }
+  assert.equal((await catalog(container, options))[0].price, 100)
+  await container
+    .resolve(Modules.PRODUCT)
+    .updateProductVariants(prior.variantId, { sku: prior.sku })
+  await synchronize(container, "push")
+  console.log(
+    "PASS consecutive imports, concurrent native price and inventory writes, and rollback on SKU reassignment."
+  )
+  row()[1] = { userEnteredValue: { numberValue: 120 } }
+  row()[2] = { userEnteredValue: { numberValue: 15 } }
+  await synchronize(container, "pull")
+  let [native] = await catalog(container, options)
+  assert.deepEqual([native.price, native.qty], [120, 15])
+  const level = await inventory.retrieveInventoryLevelByItemAndLocation(
+    item.id,
+    warehouse.id
+  )
+  assert.equal(Number(level.reserved_quantity), 3)
+  assert.equal(Number(level.available_quantity), 12)
+  const prices = await container
+    .resolve(Modules.PRICING)
+    .listPrices({ price_set_id: [native.priceSetId] })
+  assert.deepEqual(
+    prices.map((p) => [p.currency_code, Number(p.amount)]).sort(),
+    [
+      ["inr", 120],
+      ["usd", 20],
+    ]
+  )
+  assert.equal(
+    Number(
+      (
+        await inventory.retrieveInventoryLevelByItemAndLocation(
+          item.id,
+          second.id
+        )
+      ).stocked_quantity
+    ),
+    7
+  )
+  assert.equal(
+    (await container.resolve(Modules.PRODUCT).retrieveProduct(product.id))
+      .status,
+    "draft"
+  )
+  await inventory.adjustInventory(item.id, warehouse.id, -2)
+  row()[1] = { userEnteredValue: { numberValue: 140 } }
+  await synchronize(container, "reconcile")
+  await synchronize(container, "reconcile")
+  ;[native] = await catalog(container, options)
+  assert.deepEqual([native.price, native.qty], [140, 13])
+  assert.equal(row()[2].userEnteredValue.numberValue, 13)
+  await inventory.adjustInventory(item.id, warehouse.id, 4)
+  await container.resolve(Modules.PRICING).addPrices({
+    priceSetId: native.priceSetId,
+    prices: [{ id: native.priceId, currency_code: "inr", amount: 148 }],
+  })
+  await synchronize(container, "reconcile")
+  assert.deepEqual(
+    row()
+      .slice(1)
+      .map((c) => c.userEnteredValue.numberValue),
+    [148, 17]
+  )
+  const {
+    result: [release],
+  } = await createProductsWorkflow(container).run({
+    input: {
+      products: [
+        {
+          title: "Publish for sheet",
+          status: "draft",
+          shipping_profile_id: profile.id,
+          options: [{ title: "Size", values: ["One", "Two"] }],
+          variants: [
+            {
+              title: "One",
+              sku: "002",
+              options: { Size: "One" },
+              manage_inventory: false,
+              prices: [{ currency_code: "inr", amount: 51 }],
+            },
+            {
+              title: "Two",
+              sku: "003",
+              options: { Size: "Two" },
+              manage_inventory: false,
+              prices: [{ currency_code: "inr", amount: 42 }],
+            },
+          ],
+        },
+      ],
+    },
+  })
+  await synchronize(container, "reconcile")
+  assert.equal(sheets.get(0).length, 2)
+  beforeBatch = (requests) => {
+    if (requests.some((r) => r.deleteDuplicates)) {
+      beforeBatch = () => {}
+      sheets.get(0).push({
+        values: [
+          { userEnteredValue: { stringValue: "002" } },
+          { userEnteredValue: { numberValue: 57 } },
+        ],
+      })
+    }
+  }
+  await container
+    .resolve(Modules.PRODUCT)
+    .updateProducts(release.id, { status: "published" })
+  await synchronize(container, "reconcile")
+  await synchronize(container, "reconcile")
+  const publications = sheets
+    .get(0)
+    .slice(1)
+    .filter((r) =>
+      ["002", "003"].includes(r.values[0]?.userEnteredValue?.stringValue)
+    )
+  assert.deepEqual(
+    publications
+      .map((r) => [
+        r.values[0].userEnteredValue.stringValue,
+        r.values[1].userEnteredValue.numberValue,
+      ])
+      .sort(),
+    [
+      ["002", 57],
+      ["003", 42],
+    ]
+  )
+  assert.equal((await catalog(container, options, "002"))[0].price, 57)
+  console.log(
+    "PASS simultaneous sheet entry and publication retained the editor's price and enrolled both SKUs once."
+  )
+  row()[2] = { userEnteredValue: { numberValue: 2 } }
+  await synchronize(container, "pull")
+  assert.match((await status(container)).issues[0].message, /reservations/)
+  await assert.rejects(
+    applyValue(
+      container,
+      options,
+      { ...native, stockVersion: undefined },
+      native,
+      "qty",
+      20,
+      "2000-01-01T00:00:00Z"
+    ),
+    /moved/
+  )
+  // Lose the aggregate save after the native writes and their receipts commit.
+  // A newer native price edit must survive replay of the interrupted import.
+  row()[2] = { userEnteredValue: { numberValue: 17 } }
+  row()[1] = { userEnteredValue: { numberValue: 149 } }
+  const checkpointBinding = service.checkpointBinding
+  service.checkpointBinding = async () => {
+    throw Error("simulated checkpoint outage")
+  }
+  try {
+    await assert.rejects(synchronize(container, "pull"), /checkpoint outage/)
+  } finally {
+    service.checkpointBinding = checkpointBinding
+  }
+  assert.equal((await service.listSheetSyncEdits({})).length, 1)
+  await pricing.addPrices(priceInput(151))
+  await synchronize(container, "reconcile")
+  assert.equal(row()[1].userEnteredValue.numberValue, 151)
+  assert.equal((await service.listSheetSyncEdits({})).length, 0)
+  await pricing.addPrices(priceInput(148))
+  await synchronize(container, "reconcile")
+  console.log(
+    "PASS native journal recovery preserved a later native price edit and consumed its receipt."
+  )
+  const { readSettings, changeSettings, runtime } = require(
+    path.join(root, ".medusa/server/src/sync/settings")
+  )
+  const initial = await readSettings(container)
+  assert.equal(initial.revision, 0)
+  assert.equal(initial.locations.length, 2)
+  const initialId = (await runtime(container)).id
+  const crypto = require("node:crypto")
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex")
+  const privateKey = crypto
+    .generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" })
+  const json = JSON.stringify({
+    type: "service_account",
+    client_email: "fixture@example.test",
+    private_key: privateKey,
+  })
+  const secret = crypto.randomBytes(32).toString("hex")
+  const connection = {
+    revision: 0,
+    section: "connection",
+    spreadsheetId: "workbook",
+    sheetId: 0,
+    serviceAccountJson: json,
+    webhookSecret: secret,
+  }
+  trashed = true
+  const beforeTrashChecks = sheetsRequests
+  for (const verifyOnly of [true, false])
+    await assert.rejects(
+      changeSettings(container, connection, verifyOnly),
+      /in Google Drive trash/
+    )
+  for (const direction of ["pull", "push", "reconcile", "store-event"])
+    await assert.rejects(
+      synchronize(container, direction),
+      /in Google Drive trash/
+    )
+  assert.equal(sheetsRequests, beforeTrashChecks)
+  assert.match((await status(container)).lastError, /in Google Drive trash/)
+  trashed = false
+  const verified = await changeSettings(container, connection, true)
+  assert.equal(verified.verified, true)
+  assert.ok(Number.isFinite(Date.parse(verified.verifiedAt)))
+  assert.equal((await readSettings(container)).revision, 0)
+  await assert.rejects(
+    changeSettings(container, { ...connection, sheetId: 99 }),
+    /selected tab could not be found/
+  )
+  await changeSettings(container, connection)
+  const display = await readSettings(container)
+  assert.equal(display.serviceAccountEmail, "fixture@example.test")
+  assert.ok(!JSON.stringify(display).includes(secret))
+  assert.ok(!JSON.stringify(display).includes("PRIVATE KEY"))
+  assert.equal((await runtime(container)).id, initialId)
+  assert.equal((await runtime(container)).credentials.private_key, privateKey)
+  const stored = JSON.stringify(
+    await service.listSheetSyncConfigurations({ id: "default" })
+  )
+  assert.ok(!stored.includes(secret) && !stored.includes("PRIVATE KEY"))
+  await assert.rejects(changeSettings(container, connection), /changed since/)
+  await changeSettings(container, {
+    ...connection,
+    revision: 1,
+    serviceAccountJson: "",
+    webhookSecret: "",
+  })
+  assert.equal((await runtime(container)).config.webhookSecret, secret)
+  const behavior = {
+    section: "sync",
+    revision: 2,
+    locationId: warehouse.id,
+    currencyCode: "inr",
+    twoWay: false,
+    automatic: false,
+  }
+  await assert.rejects(
+    changeSettings(container, { ...behavior, locationId: "missing" }),
+    /existing stock location/
+  )
+  await changeSettings(container, behavior)
+  row()[1] = { userEnteredValue: { numberValue: 163 } }
+  for (const source of ["reconcile", "store-event"])
+    await synchronize(container, source)
+  assert.equal((await catalog(container, options))[0].price, 148)
+  await synchronize(container, "pull")
+  assert.equal((await catalog(container, options))[0].price, 163)
+  await changeSettings(container, {
+    ...behavior,
+    revision: 3,
+    locationId: second.id,
+  })
+  assert.equal((await status(container)).initialized, false)
+  assert.notEqual((await runtime(container)).id, initialId)
+  if (!(await currencies.listCurrencies({ code: ["kwd"] })).length)
+    await currencies.createCurrencies({
+      code: "kwd",
+      symbol: "KD",
+      symbol_native: "KD",
+      name: "Kuwaiti dinar",
+      decimal_digits: 3,
+      rounding: 0,
+    })
+  await pricing.addPrices({
+    priceSetId: prior.priceSetId,
+    prices: [{ currency_code: "kwd", amount: 1.111 }],
+  })
+  await changeSettings(container, {
+    ...behavior,
+    revision: 4,
+    currencyCode: "kwd",
+    twoWay: true,
+    automatic: true,
+  })
+  sheets.set(0, [])
+  await synchronize(container, "push")
+  row()[1] = { userEnteredValue: { numberValue: 1.234 } }
+  await synchronize(container, "pull")
+  const [kwd] = await catalog(
+    container,
+    { ...options, currencyCode: "kwd" },
+    "001"
+  )
+  assert.equal(kwd.price, 1.234)
+  await pricing.addPrices({
+    priceSetId: kwd.priceSetId,
+    prices: [{ id: kwd.priceId, currency_code: "kwd", amount: 2.345 }],
+  })
+  await synchronize(container, "reconcile")
+  assert.equal(row()[1].userEnteredValue.numberValue, 2.345)
+  console.log(
+    "PASS the selected native currency precision in both directions for KWD."
+  )
+  let lateExport
+  beforeBatch = (requests) => {
+    if (requests[0]?.duplicateSheet) {
+      lateExport = structuredClone(requests)
+      beforeBatch = () => {}
+      throw Error("simulated timeout before Google committed the export")
+    }
+  }
+  await assert.rejects(synchronize(container, "push"), /Sync failed/)
+  const pending = (await status(container)).pendingExport
+  assert.ok(pending)
+  row()[1] = { userEnteredValue: { numberValue: 3.456 } }
+  await assert.rejects(synchronize(container, "push"), /Sheet changed/)
+  await synchronize(container, "push", undefined, pending)
+  assert.equal((await status(container)).pendingExport, null)
+  await assert.rejects(
+    GoogleAuth.prototype.request({
+      url: "fixture:batchUpdate",
+      data: { requests: lateExport },
+    }),
+    /ID already exists/
+  )
+  assert.equal(row()[1].userEnteredValue.numberValue, 3.456)
+  await synchronize(container, "pull")
+  await synchronize(container, "push")
+  assert.equal(row()[1].userEnteredValue.numberValue, 3.456)
+  console.log(
+    "PASS confirmed export cancellation preserved edits, fenced the delayed batch and allowed a fresh export."
+  )
+  console.log(
+    "PASS persisted and verified settings, encrypted credentials, stale revision, live mode and location changes."
+  )
+  console.log(
+    "PASS draft edits, Warehouse binding, sibling currency and location isolation, stock decreases and restocks, two-way price updates, automatic publication enrollment, replay and conflict."
+  )
+}

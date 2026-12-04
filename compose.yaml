@@ -1,0 +1,11 @@
+name: medusa-google-sheets-sync
+services:
+  tools:
+    image: node:24.21.0-bookworm-slim
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    working_dir: /plugin
+    environment:
+      MEDUSA_DISABLE_TELEMETRY: "true"
+      npm_config_cache: /tmp/npm-cache
+    volumes:
+      - .:/plugin

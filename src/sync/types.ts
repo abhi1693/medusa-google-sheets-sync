@@ -1,0 +1,107 @@
+import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http"
+
+export interface SyncOptions {
+  spreadsheetId: string
+  sheetId: number
+  locationId: string
+  currencyDigits?: number
+  currencyCode: string
+  headers?: [string, string, string]
+  twoWay?: boolean
+  automatic?: boolean
+  webhookSecret: string
+  lockProvider?: string
+  authorize: (
+    req: AuthenticatedMedusaRequest,
+    action: "view" | "push" | "pull" | "settings.view" | "settings.manage"
+  ) => Promise<boolean>
+}
+
+export type ResolvedOptions = SyncOptions & {
+  headers: [string, string, string]
+}
+export type Field = "price" | "qty"
+export interface CatalogRow {
+  sku: string
+  published?: boolean
+  variantId: string
+  priceSetId: string
+  priceId: string
+  itemId: string
+  stockVersion?: string
+  levelId: string
+  price: number | null
+  qty: number | null
+}
+export type SheetRow = { sku: string; price: unknown; qty: unknown }
+export type Issue = {
+  sku: string
+  field?: Field
+  message: string
+  value?: number
+}
+export type Intent = { sku: string; field: Field; value: number }
+export type Receipt = Intent & {
+  stockVersion?: string
+  issue?: Issue
+  applied?: boolean
+  time?: string
+  before?: number | null
+}
+export type CellPatch = {
+  native: CatalogRow
+  field: Field
+  rowIndex: number
+  before: number | null
+  after: number
+}
+export type Backup = { backupId: number; backupTitle: string }
+export type SheetPlan = Backup & {
+  patches: CellPatch[]
+  appendAt?: number
+  gridRows?: number
+  additions: CatalogRow[]
+}
+export type ExportPlan = Backup & {
+  preserveBackup?: boolean
+  before: string
+  catalog: CatalogRow[]
+}
+export type SyncState = {
+  baseline: CatalogRow[] | null
+  exportPlan: ExportPlan | null
+  sheetPlan?: SheetPlan | null
+  headers?: [string, string, string]
+  displacedCells?: {
+    sku: string
+    field: Field
+    value: number
+    backupTitle: string
+  }[]
+  intent: Intent | null
+  issues: Issue[]
+  lastRead: string | null
+  lastPush: string | null
+  lastError: string | null
+  recent: {
+    sku: string
+    field: Field
+    before: number | null
+    after: number
+    time: string
+  }[]
+  backup: string | null
+}
+export function initialState(): SyncState {
+  return {
+    baseline: null,
+    exportPlan: null,
+    intent: null,
+    issues: [],
+    lastRead: null,
+    lastPush: null,
+    lastError: null,
+    recent: [],
+    backup: null,
+  }
+}

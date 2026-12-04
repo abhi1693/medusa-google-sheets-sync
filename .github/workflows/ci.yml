@@ -1,0 +1,26 @@
+name: Plugin checks
+on:
+  push:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Use the checkout owner's UID and GID in Compose
+        run: |
+          echo "LOCAL_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "LOCAL_GID=$(id -g)" >> "$GITHUB_ENV"
+      - name: Install, build and check the npm package
+        run: docker compose run --rm -T tools sh -ec 'npm ci --no-audit --no-fund && npm run format:check && npm run typecheck && npm run build && npm run check:package'
+      - name: Test reconciliation, access and edit notifications
+        run: docker compose -f compose.yaml -f compose.ci.yaml --profile ci run --rm -T test
+      - name: Test the packed plugin with Medusa and PostgreSQL
+        run: docker compose -f compose.yaml -f compose.ci.yaml --profile ci run --rm -T native
+      - name: Stop the fixture database
+        if: always()
+        run: docker compose -f compose.yaml -f compose.ci.yaml --profile ci down

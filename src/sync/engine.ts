@@ -1,0 +1,501 @@
+import { randomInt, randomUUID } from "node:crypto"
+import { Conflict } from "./catalog"
+import { digest, duplicateSkus, parseGrid, validNumber } from "./grid"
+import type { Workbook } from "./google"
+import type {
+  CatalogRow,
+  Field,
+  Receipt,
+  Issue,
+  SheetRow,
+  CellPatch,
+  SheetPlan,
+  ResolvedOptions,
+  SyncState,
+} from "./types"
+
+export interface Operations {
+  workbook: Pick<
+    Workbook,
+    | "read"
+    | "hasBackup"
+    | "export"
+    | "writeChanges"
+    | "removeBackup"
+    | "cancelBatch"
+  >
+  catalog(): Promise<CatalogRow[]>
+  apply(
+    before: CatalogRow,
+    current: CatalogRow,
+    field: Field,
+    value: number,
+    since: string | null
+  ): Promise<string | void>
+  checkpoint(edit: Receipt): Promise<void>
+  save(state: SyncState): Promise<void>
+}
+const fields: Field[] = ["price", "qty"]
+const blank = (v: unknown) => v === null || v === ""
+const pendingSheetEdits = (rows: SheetRow[], catalog: CatalogRow[]) => {
+  const map = new Map(catalog.map((r) => [r.sku, r]))
+  return (
+    duplicateSkus(rows).size > 0 ||
+    rows.some((r) => {
+      const prior = map.get(r.sku)
+      return !prior || fields.some((f) => !blank(r[f]) && r[f] !== prior[f])
+    })
+  )
+}
+
+function newBackup() {
+  return {
+    backupId: randomInt(1, 2147483647),
+    backupTitle: "Sync backup " + randomUUID(),
+  }
+}
+
+async function removeBackup(
+  state: SyncState,
+  ops: Operations,
+  plan: { backupId: number; backupTitle: string }
+) {
+  try {
+    await ops.workbook.removeBackup(plan.backupId)
+  } catch {
+    state.lastError =
+      "Sync completed. The temporary backup could not be removed: " +
+      plan.backupTitle
+    await ops.save(state)
+  }
+}
+
+function acceptNativeField(
+  before: CatalogRow,
+  native: CatalogRow,
+  field: Field
+) {
+  before[field] = native[field]
+  if (field === "price") {
+    before.priceId = native.priceId
+    before.priceSetId = native.priceSetId
+  } else {
+    before.stockVersion = native.stockVersion
+    before.itemId = native.itemId
+    before.levelId = native.levelId
+  }
+}
+
+async function finishChanges(
+  state: SyncState,
+  ops: Operations,
+  plan: SheetPlan
+) {
+  const copy = await ops.workbook.read(plan.backupId)
+  if (copy.title === "Cancelled " + plan.backupTitle) {
+    state.sheetPlan = null
+    await ops.save(state)
+    return
+  }
+  if (copy.title !== plan.backupTitle)
+    throw new Conflict(
+      "The sheet update backup is missing or was renamed. Restore its name to resume sync."
+    )
+  const baselines = new Map(state.baseline?.map((row) => [row.sku, row]))
+  let raced = false
+  for (const patch of plan.patches) {
+    const source = copy.grid[patch.rowIndex] || []
+    if (
+      source[0] === patch.native.sku &&
+      source[patch.field === "price" ? 1 : 2] === patch.before
+    ) {
+      const row = baselines.get(patch.native.sku)
+      if (row) acceptNativeField(row, patch.native, patch.field)
+    } else {
+      // The copy is the actual preimage of this atomic batch. A sort or edit
+      // may have displaced the cell. Hold the value we wrote until reviewed.
+      raced = true
+      if (typeof source[0] === "string") {
+        state.displacedCells ??= []
+        state.displacedCells.push({
+          sku: source[0],
+          field: patch.field,
+          value: patch.after,
+          backupTitle: plan.backupTitle,
+        })
+      }
+    }
+  }
+  state.baseline!.push(
+    ...plan.additions.filter((row) => !baselines.has(row.sku))
+  )
+  if (raced) state.backup = plan.backupTitle
+  state.sheetPlan = null
+  await ops.save(state)
+  if (!raced) await removeBackup(state, ops, plan)
+}
+
+async function recoverChanges(
+  state: SyncState,
+  ops: Operations,
+  config: ResolvedOptions
+) {
+  const plan = state.sheetPlan
+  if (!plan) return
+  // The unique duplicateSheet ID makes an uncertain batch safe to retry.
+  if (!(await ops.workbook.hasBackup(plan.backupId))) {
+    if (config.twoWay === false) {
+      if (await ops.workbook.cancelBatch(plan)) {
+        state.sheetPlan = null
+        await ops.save(state)
+        return
+      }
+    } else await ops.workbook.writeChanges(plan)
+  }
+  await finishChanges(state, ops, plan)
+}
+
+export async function finishExport(state: SyncState, ops: Operations) {
+  const plan = state.exportPlan
+  if (!plan) return
+  // The backup and the data write belong to one atomic Sheets request.
+  // A timed-out request may still complete on Google. Keep the intent until
+  // its outcome is known; a retry uses the same unique backup ID.
+  const copy = await ops.workbook.read(plan.backupId)
+  if (copy.title === "Cancelled " + plan.backupTitle) {
+    state.exportPlan = null
+    state.lastError = null
+    await ops.save(state)
+    return
+  }
+  if (copy.title !== plan.backupTitle)
+    throw new Conflict(
+      "The expected backup tab is missing or was renamed. Review the interrupted export."
+    )
+  const raced = plan.preserveBackup || digest(copy.grid) !== plan.before
+  state.baseline = plan.catalog
+  state.lastPush = state.lastRead = new Date().toISOString()
+  state.intent = null
+  state.issues = []
+  state.exportPlan = null
+  if (raced) state.backup = plan.backupTitle
+  state.lastError = null
+  await ops.save(state)
+  if (!raced) await removeBackup(state, ops, plan)
+}
+
+export async function abandonExport(
+  state: SyncState,
+  ops: Operations,
+  expected: string
+) {
+  const plan = state.exportPlan
+  if (!plan || plan.backupTitle !== expected)
+    throw new Conflict("The pending export changed. Refresh sync activity.")
+  if (await ops.workbook.cancelBatch(plan)) {
+    state.exportPlan = null
+    state.lastError = null
+    await ops.save(state)
+  } else await finishExport(state, ops)
+}
+
+export async function push(
+  state: SyncState,
+  config: ResolvedOptions,
+  ops: Operations
+) {
+  await recoverChanges(state, ops, { ...config, twoWay: true })
+  if (state.exportPlan) {
+    const plan = state.exportPlan
+    if (!(await ops.workbook.hasBackup(plan.backupId))) {
+      const source = await ops.workbook.read()
+      if (digest(source.grid) !== plan.before)
+        throw new Conflict(
+          "Sheet changed during the interrupted export. Inspect the pending export before retrying."
+        )
+      await ops.workbook.export(plan, source.rows)
+    }
+    return finishExport(state, ops)
+  }
+  if (state.displacedCells?.length)
+    throw new Conflict(
+      "Review the cells preserved in the backup tab before pushing."
+    )
+  if (state.intent)
+    throw new Conflict(
+      "A store write is being reconciled. Wait for the next sheet read."
+    )
+  const source = await ops.workbook.read()
+  const rows = parseGrid(source.grid, config.headers)
+  const catalog = await ops.catalog()
+  const variantIds = new Map(catalog.map((r) => [r.sku, r.variantId]))
+  const retired = new Set(
+    state.baseline
+      ?.filter((r) => variantIds.get(r.sku) !== r.variantId)
+      .map((r) => r.sku)
+  )
+  const liveRows = rows.filter((r) => !retired.has(r.sku))
+  if (
+    liveRows.length &&
+    (!state.baseline || pendingSheetEdits(liveRows, state.baseline))
+  )
+    throw new Conflict(
+      "Sheet contains unimported values. Review the edits before pushing. For the first push use an empty tab."
+    )
+  const plan = {
+    ...newBackup(),
+    catalog,
+    preserveBackup: pendingSheetEdits(
+      rows.filter((r) => retired.has(r.sku)),
+      state.baseline || []
+    ),
+    before: digest(source.grid),
+  }
+  state.exportPlan = plan
+  await ops.save(state)
+  await ops.workbook.export(plan, source.rows)
+  await finishExport(state, ops)
+}
+
+export async function pull(
+  state: SyncState,
+  config: ResolvedOptions,
+  ops: Operations
+) {
+  await recoverChanges(state, ops, config)
+  if (state.exportPlan) {
+    if (await ops.workbook.hasBackup(state.exportPlan.backupId))
+      await finishExport(state, ops)
+    else
+      throw new Conflict(
+        "The previous export is incomplete. Retry Store to Sheet."
+      )
+  }
+  if (!state.baseline) return
+  const started = new Date().toISOString()
+  const source = await ops.workbook.read()
+  const rows = parseGrid(source.grid, config.headers)
+  if (!source.grid.length) throw new Conflict("The sheet header is missing.")
+  const baselines = new Map(state.baseline.map((r) => [r.sku, r]))
+  const duplicates = duplicateSkus(rows)
+  const issues: Issue[] = []
+  const previous = state.issues
+  const current = new Map((await ops.catalog()).map((r) => [r.sku, r]))
+  if (state.intent) {
+    const { sku, field, value } = state.intent
+    const row = baselines.get(sku)
+    const native = current.get(sku)
+    if (
+      row &&
+      native?.[field] === value &&
+      row.variantId === native.variantId &&
+      (field === "qty"
+        ? row.levelId === native.levelId
+        : row.priceId === native.priceId)
+    )
+      acceptNativeField(row, native, field)
+    else
+      previous.push({
+        sku,
+        field,
+        value,
+        message:
+          "Interrupted store write. Verify the native value before submitting a new edit.",
+      })
+    state.intent = null
+    await ops.save(state)
+  }
+  const patches: CellPatch[] = []
+  const rowIndices = new Map(
+    source.grid.slice(1).map((r, index) => [r[0], index + 1])
+  )
+  if (config.twoWay !== false) {
+    const previousCount = baselines.size
+    for (const row of rows) {
+      const published = current.get(row.sku)
+      if (
+        published?.published &&
+        !baselines.has(row.sku) &&
+        !duplicates.has(row.sku)
+      ) {
+        const enrolled = { ...published }
+        baselines.set(row.sku, enrolled)
+        state.baseline.push(enrolled)
+      }
+    }
+    if (baselines.size !== previousCount) await ops.save(state)
+  }
+  const additions =
+    config.twoWay === false
+      ? []
+      : Array.from(current.values()).filter(
+          (r) => r.published && !baselines.has(r.sku) && !rowIndices.has(r.sku)
+        )
+  const displaced = state.displacedCells || []
+  state.displacedCells = displaced.filter((entry) =>
+    rows.some((r) => r.sku === entry.sku && r[entry.field] === entry.value)
+  )
+  for (const row of rows) {
+    const before = baselines.get(row.sku)
+    if (!before || duplicates.has(row.sku)) {
+      issues.push({
+        sku: row.sku,
+        message: duplicates.has(row.sku)
+          ? "Duplicate SKU."
+          : "Unknown or missing SKU.",
+      })
+      continue
+    }
+    const native = current.get(row.sku)
+    if (!native || native.variantId !== before.variantId) {
+      issues.push({
+        sku: row.sku,
+        message:
+          "SKU removed or reassigned in the store. Use Store to Sheet to refresh this row.",
+      })
+      continue
+    }
+    for (const field of fields) {
+      const value = row[field]
+      const prior = before[field]
+      const store = native[field]
+      const displacedCell = state.displacedCells.find(
+        (entry) =>
+          entry.sku === row.sku &&
+          entry.field === field &&
+          entry.value === value
+      )
+      if (displacedCell) {
+        issues.push({
+          sku: row.sku,
+          field,
+          message:
+            "This cell changed during sync. Review its previous value in " +
+            displacedCell.backupTitle +
+            " and enter the intended value, or clear the cell before pushing.",
+        })
+        continue
+      }
+      if (store === null && prior !== null) {
+        issues.push({
+          sku: row.sku,
+          field,
+          message:
+            field === "price"
+              ? "The base price mapping is missing. Restore it or refresh the sheet."
+              : "The inventory mapping at this location is missing. Restore it or refresh the sheet.",
+        })
+        continue
+      }
+      if (value === prior || blank(value)) {
+        if (value === prior && prior === store)
+          acceptNativeField(before, native, field)
+        if (
+          config.twoWay !== false &&
+          (validNumber(field, store, config.currencyDigits) ||
+            (field === "price" && store === 0))
+        ) {
+          if (store !== prior)
+            patches.push({
+              native,
+              field,
+              rowIndex: rowIndices.get(row.sku)!,
+              before: blank(value) ? null : prior,
+              after: store,
+            })
+          else acceptNativeField(before, native, field)
+        }
+        continue
+      }
+      if (
+        !validNumber(field, value, config.currencyDigits) &&
+        !(field === "price" && value === 0 && store === 0)
+      ) {
+        issues.push({
+          sku: row.sku,
+          field,
+          message: "Enter a valid numeric value.",
+        })
+        continue
+      }
+      const held = previous.find(
+        (i) => i.sku === row.sku && i.field === field && i.value === value
+      )
+      if (held && store !== value) {
+        issues.push(held)
+        continue
+      }
+      if (store !== prior && store !== value) {
+        issues.push({
+          sku: row.sku,
+          field,
+          message:
+            "Sheet has " +
+            value +
+            ", store has " +
+            (store ?? "no mapped value") +
+            ". Enter the current store value to accept it. You can then submit a new edit.",
+        })
+        continue
+      }
+      const edit = { sku: row.sku, field, value }
+      state.intent = edit
+      await ops.checkpoint(edit)
+      let receipt: Receipt
+      try {
+        const version = await ops.apply(
+          before,
+          native,
+          field,
+          value,
+          state.lastRead
+        )
+        if (field === "qty" && version) before.stockVersion = version
+        const time = new Date().toISOString()
+        receipt = {
+          ...edit,
+          applied: true,
+          time,
+          before: native[field],
+          stockVersion: version || undefined,
+        }
+        state.recent = [
+          {
+            sku: row.sku,
+            field,
+            before: native[field],
+            after: value,
+            time,
+          },
+          ...state.recent,
+        ].slice(0, 100)
+        before[field] = value
+      } catch (error) {
+        if (!(error instanceof Conflict)) throw error
+        const issue = { ...edit, message: error.message }
+        issues.push(issue)
+        receipt = { ...edit, issue }
+      }
+      await ops.checkpoint(receipt)
+      state.intent = null
+    }
+  }
+  state.issues = issues
+  state.lastRead = started
+  state.lastError = null
+  if (patches.length || additions.length) {
+    const plan = {
+      ...newBackup(),
+      patches,
+      additions,
+      appendAt: source.grid.length,
+      gridRows: source.rows,
+    }
+    state.sheetPlan = plan
+    await ops.save(state)
+    await ops.workbook.writeChanges(plan)
+    await finishChanges(state, ops, plan)
+  } else {
+    await ops.save(state)
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+.medusa/
+*.tgz
+.env
+coverage/
+.idea/
+.local/
+.env.*
+!.env.example
+.release/

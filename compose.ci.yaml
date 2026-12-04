@@ -1,0 +1,30 @@
+services:
+  test:
+    extends: { service: tools, file: compose.yaml }
+    profiles: [ci]
+    environment:
+      NODE_ENV: test
+    command: npm test
+  db:
+    image: postgres:17-alpine
+    profiles: [ci]
+    environment:
+      POSTGRES_USER: sheets_test
+      POSTGRES_PASSWORD: isolated_fixture
+      POSTGRES_DB: sheets_test
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U sheets_test -d sheets_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  native:
+    extends: { service: tools, file: compose.yaml }
+    profiles: [ci]
+    environment:
+      CI: "true"
+      NODE_ENV: test
+      DATABASE_URL: postgres://sheets_test:isolated_fixture@db:5432/sheets_test
+    depends_on:
+      db: {condition: service_healthy}
+    command: node tests/native/run.cjs
