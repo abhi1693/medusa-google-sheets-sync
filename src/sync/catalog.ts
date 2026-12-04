@@ -12,7 +12,7 @@ import {
 } from "@medusajs/framework/utils"
 import { nativeTransaction } from "./native-transaction"
 import { duplicateSkus, validNumber } from "./grid"
-import type { CatalogRow, Field, SyncOptions } from "./types"
+import type { CatalogRow, Field, SyncSettings } from "./types"
 
 interface Variant {
   id: string
@@ -47,7 +47,7 @@ interface Variant {
 
 export async function catalog(
   container: MedusaContainer,
-  options: SyncOptions,
+  options: SyncSettings,
   sku?: string
 ) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
@@ -151,7 +151,7 @@ export class Conflict extends Error {}
 
 export async function applyValue(
   container: MedusaContainer,
-  config: SyncOptions,
+  config: SyncSettings,
   baseline: CatalogRow,
   current: CatalogRow,
   field: Field,

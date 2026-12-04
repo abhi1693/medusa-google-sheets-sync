@@ -7,7 +7,6 @@ import {
   randomUUID,
   createHash,
 } from "node:crypto"
-import { readFile } from "node:fs/promises"
 import type {
   ICurrencyModuleService,
   ILockingModule,
@@ -16,7 +15,7 @@ import type {
 } from "@medusajs/framework/types"
 import { Modules } from "@medusajs/framework/utils"
 import type SheetSyncService from "../modules/google-sheets-sync/service"
-import type { SyncOptions, SyncState } from "./types"
+import type { SyncSettings, SyncState } from "./types"
 import { Workbook, WorkbookUnavailable } from "./google"
 
 export const moduleFor = (scope: MedusaContainer) =>
@@ -85,7 +84,7 @@ export function parseAccount(value: unknown): Credentials {
     throw new SettingsError("Choose a valid Google service-account JSON key.")
   }
 }
-export function bindingId(config: SyncOptions, generation?: string) {
+export function bindingId(config: SyncSettings, generation?: string) {
   const key = [
     config.spreadsheetId,
     config.sheetId,
@@ -100,18 +99,14 @@ export async function runtime(scope: MedusaContainer) {
   const service = moduleFor(scope)
   const [record] = await service.listSheetSyncConfigurations({ id: "default" })
   const saved = (record?.data || {}) as Stored
-  const defaults = service.config
-  const config: SyncOptions = {
-    ...defaults,
-    spreadsheetId: saved.spreadsheetId ?? defaults.spreadsheetId ?? "",
-    sheetId: saved.sheetId ?? defaults.sheetId ?? 0,
-    locationId: saved.locationId ?? defaults.locationId ?? "",
-    currencyCode: saved.currencyCode ?? defaults.currencyCode ?? "inr",
-    twoWay: saved.twoWay ?? defaults.twoWay ?? true,
-    automatic: saved.automatic ?? defaults.automatic ?? true,
-    webhookSecret: saved.webhook
-      ? open(saved.webhook)
-      : defaults.webhookSecret || "",
+  const config: SyncSettings = {
+    spreadsheetId: saved.spreadsheetId ?? "",
+    sheetId: saved.sheetId ?? 0,
+    locationId: saved.locationId ?? "",
+    currencyCode: saved.currencyCode ?? "inr",
+    twoWay: saved.twoWay ?? true,
+    automatic: saved.automatic ?? true,
+    webhookSecret: saved.webhook ? open(saved.webhook) : "",
   }
   const credentials: Credentials | undefined = saved.credential
     ? JSON.parse(open(saved.credential))
@@ -126,8 +121,6 @@ export async function runtime(scope: MedusaContainer) {
   }
 }
 type Runtime = Awaited<ReturnType<typeof runtime>>
-export const isConfigured = (config: SyncOptions) =>
-  !!config.spreadsheetId && !!config.locationId
 export function locked<T>(scope: MedusaContainer, work: () => Promise<T>) {
   return scope
     .resolve<ILockingModule>(Modules.LOCKING)
@@ -135,24 +128,6 @@ export function locked<T>(scope: MedusaContainer, work: () => Promise<T>) {
       provider: moduleFor(scope).config.lockProvider,
       timeout: 10,
     })
-}
-async function accountEmail(credentials?: Credentials) {
-  if (credentials) return credentials.client_email
-  if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-    try {
-      const data = JSON.parse(
-        await readFile(process.env.GOOGLE_APPLICATION_CREDENTIALS, "utf8")
-      )
-      if (
-        data.type === "service_account" &&
-        typeof data.client_email === "string"
-      )
-        return data.client_email
-    } catch {
-      /* A missing mounted credential can be replaced in Admin. */
-    }
-  }
-  return null
 }
 export async function readSettings(scope: MedusaContainer) {
   const { config, revision, saved, credentials, service, id } =
@@ -175,16 +150,13 @@ export async function readSettings(scope: MedusaContainer) {
     currencyCode: config.currencyCode,
     twoWay: config.twoWay,
     automatic: config.automatic,
-    serviceAccountEmail: await accountEmail(credentials),
-    credentialSource: credentials ? "Admin" : "Server",
+    serviceAccountEmail: credentials?.client_email ?? null,
     webhookConfigured: !!config.webhookSecret,
     verifiedAt: saved.verifiedAt || null,
     tabName: saved.tabName || null,
     locations: locations.map(({ id, name }) => ({ id, name })),
     headers:
-      config.headers ||
-      (enrollment?.data as unknown as SyncState | undefined)?.headers ||
-      null,
+      (enrollment?.data as unknown as SyncState | undefined)?.headers || null,
   }
 }
 function stringField(data: Record<string, unknown>, key: string) {
@@ -215,9 +187,14 @@ async function connectionInput(state: Runtime, input: Record<string, unknown>) {
         "Use a webhook secret between 32 and 1024 characters."
       )
   }
+  const credentials = replacement || state.credentials
+  if (!credentials)
+    throw new SettingsError(
+      "Upload a Google service-account JSON key in Connection."
+    )
   const book = new Workbook(
     { spreadsheetId, sheetId, headers: ["SKU", "Price", "Qty"] },
-    replacement || state.credentials
+    credentials
   )
   let tabName: string
   try {

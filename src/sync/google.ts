@@ -21,7 +21,6 @@ const scopes = [
   "https://www.googleapis.com/auth/spreadsheets",
   "https://www.googleapis.com/auth/drive.metadata.readonly",
 ]
-const defaultAuth = new GoogleAuth({ scopes })
 export class WorkbookUnavailable extends Error {}
 
 function sheetRow(row: (number | string | null)[]) {
@@ -43,11 +42,9 @@ export class Workbook {
       ResolvedOptions,
       "spreadsheetId" | "sheetId" | "headers"
     >,
-    credentials?: { client_email: string; private_key: string }
+    credentials: { client_email: string; private_key: string }
   ) {
-    this.auth = credentials
-      ? new GoogleAuth({ credentials, scopes })
-      : defaultAuth
+    this.auth = new GoogleAuth({ credentials, scopes })
   }
   async checkActive() {
     const { data } = await this.auth

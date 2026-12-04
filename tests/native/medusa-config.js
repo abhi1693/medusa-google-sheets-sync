@@ -22,11 +22,6 @@ module.exports = defineConfig({
     {
       resolve: "@abhi1693/medusa-google-sheets-sync",
       options: {
-        spreadsheetId: "workbook",
-        sheetId: 0,
-        locationId: "sloc_sheet_warehouse",
-        currencyCode: "inr",
-        webhookSecret: "local-only-notification-secret-012345",
         authorize: async () => true,
       },
     },

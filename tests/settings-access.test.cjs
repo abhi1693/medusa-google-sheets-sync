@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict")
 const { test } = require("node:test")
 const { settingsRequest } = require("../.medusa/server/src/sync/settings-http")
-const { parseAccount } = require("../.medusa/server/src/sync/settings")
+const { parseAccount, runtime } = require("../.medusa/server/src/sync/settings")
 for (const action of ["read", "save", "verify"]) {
   test(
     "the settings " +
@@ -74,11 +74,14 @@ test("a missing service account or rejected key cannot verify editor access", as
     Workbook,
     WorkbookUnavailable,
   } = require("../.medusa/server/src/sync/google")
-  const book = new Workbook({
-    spreadsheetId: "test",
-    sheetId: 0,
-    headers: ["SKU", "Price", "Qty"],
-  })
+  const book = new Workbook(
+    {
+      spreadsheetId: "test",
+      sheetId: 0,
+      headers: ["SKU", "Price", "Qty"],
+    },
+    { client_email: "fixture@example.test", private_key: "fixture" }
+  )
   for (const [description, message] of [
     [
       "Invalid grant: account not found",
@@ -101,4 +104,22 @@ test("a missing service account or rejected key cannot verify editor access", as
     assert.equal(request.mock.callCount(), 1)
     request.mock.restore()
   }
+})
+
+test("only saved Admin data can supply a workbook, location or signing secret", async () => {
+  const service = {
+    config: {
+      spreadsheetId: "old",
+      sheetId: 42,
+      locationId: "old",
+      webhookSecret: "old",
+    },
+    listSheetSyncConfigurations: async () => [],
+  }
+  const { config, credentials } = await runtime({ resolve: () => service })
+  assert.equal(config.spreadsheetId, "")
+  assert.equal(config.sheetId, 0)
+  assert.equal(config.locationId, "")
+  assert.equal(config.webhookSecret, "")
+  assert.equal(credentials, undefined)
 })

@@ -1,6 +1,6 @@
 {
   "name": "@abhi1693/medusa-google-sheets-sync",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Sync Google Sheets edits with Medusa variant prices and location stock, with manual exports and optional two-way updates.",
   "repository": {
     "type": "git",
@@ -97,7 +97,7 @@
       "requiredFiles": [
         "google/notify.gs",
         "src/sync/engine.ts",
-        "docs/releases/0.0.1.md",
+        "docs/releases/0.0.2.md",
         ".medusa/server/src/modules/google-sheets-sync/index.js",
         ".medusa/server/src/api/hooks/google-sheets-sync/route.js",
         ".medusa/server/src/jobs/reconcile-google-sheet.js"

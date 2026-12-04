@@ -15,8 +15,6 @@ const { applyValue, catalog } = require(
 
 exports.default = async function verify({ container }) {
   const service = container.resolve("googleSheetsSync")
-  assert.equal(service.config.spreadsheetId, "workbook")
-  const options = service.config
   const sheets = new Map([[0, []]])
   const titles = new Map([[0, "Sheet"]])
   let trashed = false
@@ -167,11 +165,62 @@ exports.default = async function verify({ container }) {
     })
   const stock = container.resolve(Modules.STOCK_LOCATION)
   const warehouse = await stock.createStockLocations({
-    id: options.locationId,
+    id: "sloc_sheet_warehouse",
     name: "Warehouse",
   })
-  assert.equal(warehouse.id, options.locationId)
   const second = await stock.createStockLocations({ name: "Other" })
+  const { readSettings, changeSettings, runtime } = require(
+    path.join(root, ".medusa/server/src/sync/settings")
+  )
+  const initial = await readSettings(container)
+  assert.equal(initial.revision, 0)
+  assert.equal(initial.locations.length, 2)
+  const crypto = require("node:crypto")
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex")
+  const privateKey = crypto
+    .generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" })
+  const json = JSON.stringify({
+    type: "service_account",
+    client_email: "fixture@example.test",
+    private_key: privateKey,
+  })
+  const secret = crypto.randomBytes(32).toString("hex")
+  const connection = {
+    revision: 0,
+    section: "connection",
+    spreadsheetId: "workbook",
+    sheetId: 0,
+    serviceAccountJson: json,
+    webhookSecret: secret,
+  }
+  assert.equal(initial.spreadsheetId, "")
+  assert.equal(initial.locationId, "")
+  assert.equal(initial.serviceAccountEmail, null)
+  assert.equal((await status(container)).configured, false)
+  await synchronize(container, "reconcile")
+  await assert.rejects(synchronize(container, "push"), /service-account key/)
+  for (const verifyOnly of [true, false])
+    await assert.rejects(
+      changeSettings(
+        container,
+        { ...connection, serviceAccountJson: "" },
+        verifyOnly
+      ),
+      /Upload a Google service-account JSON key/
+    )
+  assert.equal(sheetsRequests, 0)
+  await changeSettings(container, connection)
+  await changeSettings(container, {
+    section: "sync",
+    revision: 1,
+    locationId: warehouse.id,
+    currencyCode: "inr",
+    twoWay: true,
+    automatic: true,
+  })
+  const { id: initialId, config: options } = await runtime(container)
+  assert.equal((await status(container)).configured, true)
   const inventory = container.resolve(Modules.INVENTORY)
   const item = await inventory.createInventoryItems({ sku: "sheet-item" })
   const profile = await container
@@ -477,32 +526,7 @@ exports.default = async function verify({ container }) {
   console.log(
     "PASS native journal recovery preserved a later native price edit and consumed its receipt."
   )
-  const { readSettings, changeSettings, runtime } = require(
-    path.join(root, ".medusa/server/src/sync/settings")
-  )
-  const initial = await readSettings(container)
-  assert.equal(initial.revision, 0)
-  assert.equal(initial.locations.length, 2)
-  const initialId = (await runtime(container)).id
-  const crypto = require("node:crypto")
-  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex")
-  const privateKey = crypto
-    .generateKeyPairSync("rsa", { modulusLength: 2048 })
-    .privateKey.export({ type: "pkcs8", format: "pem" })
-  const json = JSON.stringify({
-    type: "service_account",
-    client_email: "fixture@example.test",
-    private_key: privateKey,
-  })
-  const secret = crypto.randomBytes(32).toString("hex")
-  const connection = {
-    revision: 0,
-    section: "connection",
-    spreadsheetId: "workbook",
-    sheetId: 0,
-    serviceAccountJson: json,
-    webhookSecret: secret,
-  }
+  connection.revision = 2
   trashed = true
   const beforeTrashChecks = sheetsRequests
   for (const verifyOnly of [true, false])
@@ -521,7 +545,7 @@ exports.default = async function verify({ container }) {
   const verified = await changeSettings(container, connection, true)
   assert.equal(verified.verified, true)
   assert.ok(Number.isFinite(Date.parse(verified.verifiedAt)))
-  assert.equal((await readSettings(container)).revision, 0)
+  assert.equal((await readSettings(container)).revision, 2)
   await assert.rejects(
     changeSettings(container, { ...connection, sheetId: 99 }),
     /selected tab could not be found/
@@ -540,14 +564,14 @@ exports.default = async function verify({ container }) {
   await assert.rejects(changeSettings(container, connection), /changed since/)
   await changeSettings(container, {
     ...connection,
-    revision: 1,
+    revision: 3,
     serviceAccountJson: "",
     webhookSecret: "",
   })
   assert.equal((await runtime(container)).config.webhookSecret, secret)
   const behavior = {
     section: "sync",
-    revision: 2,
+    revision: 4,
     locationId: warehouse.id,
     currencyCode: "inr",
     twoWay: false,
@@ -566,7 +590,7 @@ exports.default = async function verify({ container }) {
   assert.equal((await catalog(container, options))[0].price, 163)
   await changeSettings(container, {
     ...behavior,
-    revision: 3,
+    revision: 5,
     locationId: second.id,
   })
   assert.equal((await status(container)).initialized, false)
@@ -586,7 +610,7 @@ exports.default = async function verify({ container }) {
   })
   await changeSettings(container, {
     ...behavior,
-    revision: 4,
+    revision: 6,
     currencyCode: "kwd",
     twoWay: true,
     automatic: true,

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import type { SyncOptions } from "./types"
+import type { SyncSettings } from "./types"
 export function verifyNotification(
-  config: SyncOptions,
+  config: SyncSettings,
   body: unknown,
   signature: string | undefined,
   now = Date.now()

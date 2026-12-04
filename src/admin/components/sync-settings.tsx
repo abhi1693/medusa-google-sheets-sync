@@ -20,7 +20,6 @@ export interface Settings {
   sheetId: number
   tabName: string | null
   serviceAccountEmail: string | null
-  credentialSource: string
   webhookConfigured: boolean
   verifiedAt: string | null
   locationId: string
@@ -221,8 +220,7 @@ export function SettingsPanel({
               {settings.sheetId}
             </Row>
             <Row label="Service account">
-              {settings.serviceAccountEmail || "Server application credentials"}{" "}
-              · {settings.credentialSource}
+              {settings.serviceAccountEmail || "No service account connected"}
             </Row>
             <Row label="Edit notification endpoint">
               <code>/hooks/google-sheets-sync</code>
@@ -331,7 +329,9 @@ export function SettingsPanel({
                       </div>
                       <div>
                         <Label htmlFor="sheets-account">
-                          Replace service-account JSON
+                          {settings.serviceAccountEmail
+                            ? "Replace service-account JSON"
+                            : "Upload service-account JSON"}
                         </Label>
                         <Input
                           id="sheets-account"
@@ -354,7 +354,9 @@ export function SettingsPanel({
                           }}
                         />
                         <Text size="small" className="mt-1 text-ui-fg-subtle">
-                          Leave empty to keep the current credentials.
+                          {settings.serviceAccountEmail
+                            ? "Leave empty to keep the current credentials."
+                            : "Choose the JSON key for the service account with editor access to this workbook."}
                         </Text>
                       </div>
                       <div>

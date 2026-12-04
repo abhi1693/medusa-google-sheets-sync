@@ -12,17 +12,17 @@ import { abandonExport, pull, push } from "./engine"
 import { Workbook, WorkbookUnavailable } from "./google"
 import { initialState, type ResolvedOptions, type SyncState } from "./types"
 
-import { isConfigured, locked, moduleFor, runtime } from "./settings"
+import { locked, moduleFor, runtime } from "./settings"
 export { moduleFor } from "./settings"
 async function load(service: SheetSyncService, id: string) {
   const [record] = await service.listSheetSyncStates({ id })
   return record ? (record.data as unknown as SyncState) : initialState()
 }
 export async function status(scope: MedusaContainer) {
-  const { service, config, id } = await runtime(scope)
+  const { service, config, id, credentials } = await runtime(scope)
   const state = await load(service, id)
   return {
-    configured: isConfigured(config),
+    configured: !!credentials && !!config.spreadsheetId && !!config.locationId,
     automatic: config.automatic,
     initialized: !!state.baseline,
     twoWay: config.twoWay !== false,
@@ -57,15 +57,15 @@ export async function synchronize(
     const automatic = direction === "reconcile" || direction === "store-event"
     if (
       automatic &&
-      (config.automatic === false ||
-        !isConfigured(config) ||
-        (direction === "store-event" && config.twoWay === false))
+      (!config.automatic || (direction === "store-event" && !config.twoWay))
     )
       return
-    if (!isConfigured(config))
+    if (!credentials || !config.spreadsheetId || !config.locationId) {
+      if (automatic) return
       throw new Conflict(
-        "Save a workbook and a stock location in Settings before syncing."
+        "Save a workbook, service-account key and stock location in Settings before syncing."
       )
+    }
     const [record] = await service.listSheetSyncStates({ id })
     let persisted = !!record
     const state = record
@@ -98,7 +98,7 @@ export async function synchronize(
       return
     }
     try {
-      let headers = config.headers || state.headers
+      let headers = state.headers
       if (!headers) {
         const location = await scope
           .resolve<IStockLocationService>(Modules.STOCK_LOCATION)

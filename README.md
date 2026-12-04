@@ -18,48 +18,35 @@ In **Settings → Google Sheets Sync**, **Store to Sheet** fills an empty tab an
 
 ## Install
 
-Version 0.0.1 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
+Version 0.0.2 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
 
 ```sh
-npm install @abhi1693/medusa-google-sheets-sync@0.0.1
+npm install @abhi1693/medusa-google-sheets-sync@0.0.2
 ```
 
-Add the plugin to the existing `plugins` array in `medusa-config.ts`. This example grants all five plugin operations to the native staff user IDs in a server-side environment variable. Applications with role-based access can supply their own callback.
+Add the plugin to the existing `plugins` array in `medusa-config.ts`. Supply the application’s server-side staff authorization callback. The example uses an application-owned access policy.
 
 ```ts
 import type { SyncOptions } from "@abhi1693/medusa-google-sheets-sync"
 
-const sheetManagers = new Set(
-  (process.env.GOOGLE_SHEETS_MANAGER_IDS ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean)
-)
+import { authorizeSheets } from "./src/config/access" // Your staff permission policy
 
 const sheetsPlugin = {
   resolve: "@abhi1693/medusa-google-sheets-sync",
   options: {
-    spreadsheetId: "",
-    sheetId: 0,
-    locationId: "",
-    currencyCode: "usd",
-    twoWay: true,
-    webhookSecret: "",
-    authorize: async (req) =>
-      req.auth_context?.actor_type === "user" &&
-      sheetManagers.has(req.auth_context.actor_id),
+    authorize: authorizeSheets,
   } satisfies SyncOptions,
 }
 
 // In your existing defineConfig call, include sheetsPlugin in plugins.
 ```
 
-Run `npx medusa db:migrate`, rebuild Admin and start the API and worker. Set a stable `JWT_SECRET` of at least 32 characters before saving credentials in Admin. Deployment options supply initial defaults. Staff can save the connection, location, currency, and sync mode in Admin.
+Run `npx medusa db:migrate`, rebuild Admin and start the API and worker. Set a stable `JWT_SECRET` of at least 32 characters before saving credentials in Admin. Staff configure the connection, location, currency and sync mode in Admin. Synchronization starts after the first manual catalog export.
 
 ## Connect Google and run the first sync
 
 1. Enable the **Google Sheets API** and **Google Drive API** in the service account's Cloud project. Share a spreadsheet with the service account as **Editor** and choose an empty tab.
-2. Open **Settings → Google Sheets Sync → Connection → Edit connection**. Paste the spreadsheet URL and the tab’s numeric `gid` (zero is valid). Upload the service-account JSON or mount Application Default Credentials on both the API and worker. Set a random webhook secret of at least 32 characters if using edit notifications. Click **Test connection**, then **Save**. Verification checks Drive trash status, the selected tab, and editor access.
+2. Open **Settings → Google Sheets Sync → Connection → Edit connection**. Paste the spreadsheet URL and the tab’s numeric `gid` (zero is valid). Upload the service-account JSON. Set a random webhook secret of at least 32 characters if using edit notifications. Click **Test connection**, then **Save**. Verification checks Drive trash status, the selected tab, and editor access.
 3. Under **Sync settings**, choose the stock location, currency, direction, and whether automatic sync should run. Click **Store to Sheet** once. This exports SKUs for published and unpublished products.
 4. Edit a numeric price or quantity. **Sheet to Store** imports it immediately on demand. For automatic delivery on user edits, install the notifier below. A scheduled reconciliation runs every minute while automatic sync is enabled and also picks up edits made through the Sheets API.
 
@@ -72,7 +59,7 @@ Copy the [edit notifier](google/notify.gs) into a standalone Apps Script project
 | `SPREADSHEET_ID` | The ID between `/d/` and `/edit` in the spreadsheet URL |
 | `SHEET_ID` | The numeric tab ID from `gid=` |
 | `NOTIFY_URL` | The public HTTPS backend URL ending in `/hooks/google-sheets-sync` |
-| `WEBHOOK_SECRET` | The signing secret saved in Admin or supplied by the host |
+| `WEBHOOK_SECRET` | The signing secret saved in Admin |
 
 Run `installGoogleSheetsSync` once and authorize it. Give spreadsheet editors Viewer access to the standalone script project and reserve script editing for integration operators. The signed notification wakes the worker, which reads the configured workbook. Google does not fire the user-edit trigger for the plugin's own writes. [Google installable triggers](https://developers.google.com/apps-script/guides/triggers/installable)
 
@@ -109,7 +96,7 @@ docker compose -f compose.yaml -f compose.ci.yaml --profile ci run --rm native
 docker compose -f compose.yaml -f compose.ci.yaml --profile ci down
 ```
 
-The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.1 release notes](docs/releases/0.0.1.md) and the [maintainer release procedure](docs/releasing.md).
+The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.2 release notes](docs/releases/0.0.2.md) and the [maintainer release procedure](docs/releasing.md).
 
 ## License
 

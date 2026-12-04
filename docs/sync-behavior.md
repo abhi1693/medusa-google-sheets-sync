@@ -1,6 +1,6 @@
 # Sync behavior
 
-Bind a stock location by its Medusa ID. The plugin derives headers such as `SKU`, `Price (INR)`, and `Warehouse (Qty)` from that location and currency on the first export. The header then stays stable across location renames. A custom three-string `headers` option is also supported. Use a separate empty tab for a different location binding.
+Select the stock location and currency under **Sync settings**. The plugin derives headers such as `SKU`, `Price (INR)`, and `Warehouse (Qty)` from that location and currency on the first export. The header then stays stable across location renames. Use a separate empty tab for a different location binding.
 
 | Automatic behavior after the first export                                       | `twoWay: true` (default) | `twoWay: false` |
 | ------------------------------------------------------------------------------- | ------------------------ | --------------- |

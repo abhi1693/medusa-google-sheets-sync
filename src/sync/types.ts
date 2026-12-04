@@ -1,15 +1,6 @@
 import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http"
 
 export interface SyncOptions {
-  spreadsheetId: string
-  sheetId: number
-  locationId: string
-  currencyDigits?: number
-  currencyCode: string
-  headers?: [string, string, string]
-  twoWay?: boolean
-  automatic?: boolean
-  webhookSecret: string
   lockProvider?: string
   authorize: (
     req: AuthenticatedMedusaRequest,
@@ -17,7 +8,18 @@ export interface SyncOptions {
   ) => Promise<boolean>
 }
 
-export type ResolvedOptions = SyncOptions & {
+export interface SyncSettings {
+  spreadsheetId: string
+  sheetId: number
+  locationId: string
+  currencyDigits?: number
+  currencyCode: string
+  twoWay: boolean
+  automatic: boolean
+  webhookSecret: string
+}
+
+export type ResolvedOptions = SyncSettings & {
   headers: [string, string, string]
 }
 export type Field = "price" | "qty"
