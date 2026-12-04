@@ -82,6 +82,8 @@
     "medusajs",
     "medusa-plugin",
     "medusa-v2",
+    "medusa-plugin-integration",
+    "medusa-plugin-other",
     "google-sheets",
     "inventory",
     "pricing"
