@@ -51,7 +51,6 @@ export async function adminStatus(req: AuthenticatedMedusaRequest) {
 export async function synchronize(
   scope: MedusaContainer,
   direction: "push" | "pull" | "reconcile" | "store-event",
-  level?: { id: string; qty: number },
   cancelExport?: string,
   trigger?: {
     notificationId?: string
@@ -77,14 +76,6 @@ export async function synchronize(
     const state = record
       ? (record.data as unknown as SyncState)
       : initialState()
-    if (
-      level &&
-      !state.sheetPlan &&
-      !state.baseline?.some(
-        (row) => row.levelId === level.id && row.qty !== level.qty
-      )
-    )
-      return
     const journal = await openJournal(service, id, state)
     const save = async (state: SyncState, fold = true) => {
       await service.checkpointBinding(

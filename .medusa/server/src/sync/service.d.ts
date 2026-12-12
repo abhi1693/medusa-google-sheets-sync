@@ -45,10 +45,7 @@ export declare function adminStatus(req: AuthenticatedMedusaRequest): Promise<{
     }[];
     issues: import("./types").Issue[];
 }>;
-export declare function synchronize(scope: MedusaContainer, direction: "push" | "pull" | "reconcile" | "store-event", level?: {
-    id: string;
-    qty: number;
-}, cancelExport?: string, trigger?: {
+export declare function synchronize(scope: MedusaContainer, direction: "push" | "pull" | "reconcile" | "store-event", cancelExport?: string, trigger?: {
     notificationId?: string;
     retryPrice?: {
         sku: string;

@@ -12,7 +12,7 @@ import {
 } from "@medusajs/framework/utils"
 import { nativeTransaction } from "./native-transaction"
 import { duplicateSkus, validNumber } from "./grid"
-import type { CatalogRow, Field, SyncSettings } from "./types"
+import type { CatalogRow, Field, SyncRow, SyncSettings } from "./types"
 
 interface Variant {
   id: string
@@ -170,16 +170,10 @@ export async function catalog(
   return rows.sort((a, b) => a.sku.localeCompare(b.sku))
 }
 
-export function stockMappingProblem(before: CatalogRow, current: CatalogRow) {
+export function stockMappingProblem(current: CatalogRow) {
   if (current.stockProblem) return current.stockProblem
   if (!current.itemId || !current.levelId)
     return "Could not verify the inventory item and stock level at the configured location."
-  if (!before.itemId || !before.levelId)
-    return "Medusa has a stock level, but the plugin has no saved inventory mapping. Review the sync settings."
-  if (before.itemId !== current.itemId)
-    return "The linked inventory item has changed since the last sync."
-  if (before.levelId !== current.levelId)
-    return "The stock level at the configured location has changed since the last sync."
 }
 
 export class Conflict extends Error {}
@@ -187,7 +181,7 @@ export class Conflict extends Error {}
 export async function applyValue(
   container: MedusaContainer,
   config: SyncSettings,
-  baseline: CatalogRow,
+  baseline: SyncRow,
   current: CatalogRow,
   field: Field,
   value: number,
@@ -200,13 +194,17 @@ export async function applyValue(
     const [fresh] = await catalog(container, config, baseline.sku)
     if (
       !fresh ||
+      fresh.sku !== baseline.sku ||
+      current.sku !== fresh.sku ||
       fresh.variantId !== baseline.variantId ||
       current.variantId !== fresh.variantId
     )
       throw new Conflict("SKU removed or reassigned to another variant.")
     if (field === "qty") {
-      const problem = stockMappingProblem(baseline, fresh)
+      const problem = stockMappingProblem(fresh)
       if (problem) throw new Conflict(problem)
+      if (current.itemId !== fresh.itemId || current.levelId !== fresh.levelId)
+        throw new Conflict("Inventory mapping changed during this sync.")
     } else if (
       !fresh.priceSetId ||
       fresh.priceSetId !== baseline.priceSetId ||
@@ -273,11 +271,11 @@ export async function applyValue(
       }
       const inventory = container.resolve<IInventoryService>(Modules.INVENTORY)
       const level = await inventory.retrieveInventoryLevelByItemAndLocation(
-        baseline.itemId,
+        current.itemId,
         config.locationId,
         ctx
       )
-      if (level.id !== baseline.levelId)
+      if (level.id !== current.levelId)
         throw new Conflict("Stock location mapping changed.")
       if (value < Number(level.reserved_quantity))
         throw new Conflict("The total is below current reservations.")
@@ -285,14 +283,14 @@ export async function applyValue(
       if (Number(level.stocked_quantity) === value) return version
       const moved = baseline.stockVersion
         ? version !== baseline.stockVersion
-        : !observedSince || Date.parse(version) >= Date.parse(observedSince)
+        : !observedSince || !(Date.parse(version) < Date.parse(observedSince))
       if (Number(level.stocked_quantity) !== baseline.qty || moved)
         throw new Conflict(
           "Inventory moved while this sheet edit was being detected. Review the count."
         )
       await inventory.updateInventoryLevels(
         {
-          inventory_item_id: baseline.itemId,
+          inventory_item_id: current.itemId,
           location_id: config.locationId,
           stocked_quantity: value,
         },
@@ -321,7 +319,9 @@ export async function applyValue(
     current.priceId = priceId
     return
   }
+  const problem = stockMappingProblem(current)
+  if (problem) throw new Conflict(problem)
   return container
     .resolve<ILockingModule>(Modules.LOCKING)
-    .execute([baseline.itemId], write)
+    .execute([current.itemId], write)
 }

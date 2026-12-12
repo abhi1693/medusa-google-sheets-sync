@@ -1,6 +1,6 @@
 import { type RowReport } from "./row-status";
 import type { Workbook } from "./google";
-import type { SyncChange, SyncSteps, CatalogRow, Field, Receipt, ResolvedOptions, SyncState } from "./types";
+import type { SyncChange, SyncSteps, CatalogRow, SyncRow, Field, Receipt, ResolvedOptions, SyncState } from "./types";
 export interface Operations {
     workbook: Pick<Workbook, "read" | "hasBackup" | "export" | "writeChanges" | "removeBackup" | "cancelBatch">;
     batch?(changes: SyncChange[], steps: SyncSteps): Promise<void>;
@@ -12,7 +12,7 @@ export interface Operations {
     };
     report?(rows: RowReport[]): Promise<void>;
     catalog(): Promise<CatalogRow[]>;
-    apply(before: CatalogRow, current: CatalogRow, field: Field, value: number, since: string | null): Promise<string | void>;
+    apply(before: SyncRow, current: CatalogRow, field: Field, value: number, since: string | null): Promise<string | void>;
     checkpoint(edit: Receipt): Promise<void>;
     save(state: SyncState): Promise<void>;
 }

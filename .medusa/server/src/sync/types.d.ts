@@ -21,18 +21,20 @@ export type ResolvedOptions = SyncSettings & {
     headers: [string, string, string];
 };
 export type Field = "price" | "qty";
-export interface CatalogRow {
+export interface SyncRow {
     sku: string;
     published?: boolean;
     variantId: string;
     priceSetId: string;
     priceId: string;
-    itemId: string;
-    stockProblem?: string;
     stockVersion?: string;
-    levelId: string;
     price: number | null;
     qty: number | null;
+}
+export interface CatalogRow extends SyncRow {
+    itemId: string;
+    levelId: string;
+    stockProblem?: string;
 }
 export type SheetRow = {
     sku: string;
@@ -66,7 +68,7 @@ export type Receipt = Intent & {
     before?: number | null;
 };
 export type CellPatch = {
-    native: CatalogRow;
+    native: SyncRow;
     field: Field;
     rowIndex: number;
     before: number | null;
@@ -80,15 +82,15 @@ export type SheetPlan = Backup & {
     patches: CellPatch[];
     appendAt?: number;
     gridRows?: number;
-    additions: CatalogRow[];
+    additions: SyncRow[];
 };
 export type ExportPlan = Backup & {
     preserveBackup?: boolean;
     before: string;
-    catalog: CatalogRow[];
+    catalog: SyncRow[];
 };
 export type SyncState = {
-    baseline: CatalogRow[] | null;
+    baseline: SyncRow[] | null;
     exportPlan: ExportPlan | null;
     sheetPlan?: SheetPlan | null;
     headers?: [string, string, string];

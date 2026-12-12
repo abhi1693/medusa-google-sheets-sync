@@ -26,7 +26,7 @@ export async function manualSync(
       return res
         .status(400)
         .json({ message: "Select the pending export to abandon." })
-    await synchronize(req.scope, direction, undefined, cancel)
+    await synchronize(req.scope, direction, cancel)
     return res.json(await adminStatus(req))
   } catch (error) {
     if (error instanceof Conflict)

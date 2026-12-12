@@ -581,39 +581,89 @@ test("one workflow contains only changed fields across one or many SKUs", async 
     [{ sku: "002", field: "qty", value: 22, target: "store" }],
   ])
 })
-test("saved mapping missing or changed is reported without repair or stock writes", async () => {
-  for (const id of ["", "old"]) {
-    const f = fixture()
-    await f.push()
-    const prior = f.state.baseline[0]
-    prior.levelId = id
-    prior.itemId = id
-    prior.qty = null
-    f.state.issues = [
-      {
-        sku: "001",
-        field: "qty",
-        value: 100,
-        message:
-          "Stock must map to one unshared item at the configured location.",
-      },
-    ]
-    f.grid()[1] = ["001", 7250, 100]
-    let reports
-    f.ops.report = async (rows) => {
-      reports = rows
-    }
-    await f.pull()
-    await f.pull()
-    assert.deepEqual(f.writes, [["price", 7250]])
-    assert.equal(prior.levelId, id)
-    assert.equal(prior.itemId, id)
-    assert.match(
-      reports[0].message,
-      id ? /inventory item has changed/ : /no saved inventory mapping/
-    )
-    assert.equal(f.state.issues.length, 1)
+test("first count uses the live SKU link once, without a saved inventory mapping", async () => {
+  const f = fixture()
+  Object.assign(f.native, {
+    sku: "LBE-5AC-GEN2",
+    price: 7250,
+    qty: 0,
+    stockVersion: "2025-01-01T00:00:00.000Z",
+  })
+  await f.push()
+  const prior = f.state.baseline[0]
+  Object.assign(prior, {
+    qty: null,
+    itemId: "",
+    levelId: "",
+    stockVersion: undefined,
+    stockProblem: "No inventory item is linked to this variant.",
+  })
+  f.state.issues = [
+    {
+      sku: f.native.sku,
+      field: "qty",
+      message:
+        "Medusa has a stock level, but the plugin has no saved inventory mapping. Review the sync settings.",
+    },
+  ]
+  f.grid()[1][2] = 100
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [["qty", 100]])
+  assert.deepEqual(f.state.issues, [])
+  const saved = f.state.baseline[0]
+  assert.equal(saved.qty, 100)
+  assert.equal("itemId" in saved, false)
+  assert.equal("levelId" in saved, false)
+})
+test("a known count with missing IDs can sync, but a held write stays held", async () => {
+  const f = fixture()
+  await f.push()
+  const prior = f.state.baseline[0]
+  Object.assign(prior, { itemId: "", levelId: "" })
+  f.state.issues = [
+    { sku: "001", field: "qty", value: 20, message: "Unverified write" },
+  ]
+  f.grid()[1][2] = 20
+  await f.pull()
+  assert.deepEqual(f.writes, [])
+  assert.equal(f.state.issues[0].message, "Unverified write")
+  f.grid()[1][2] = 21
+  await f.pull()
+  assert.deepEqual(f.writes, [["qty", 21]])
+  assert.equal(f.state.baseline[0].qty, 21)
+})
+test("stale inventory IDs are ignored and only the live variant link is used", async () => {
+  const f = fixture()
+  await f.push()
+  Object.assign(f.state.baseline[0], {
+    itemId: "old",
+    levelId: "old",
+    stockProblem: "Disabled",
+  })
+  f.grid()[1][2] = 15
+  const apply = f.ops.apply
+  f.ops.apply = async (before, current, ...args) => {
+    assert.equal("levelId" in before, false)
+    assert.equal("itemId" in before, false)
+    assert.equal(current.itemId, "i")
+    assert.equal(current.levelId, "l")
+    return apply(before, current, ...args)
   }
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [["qty", 15]])
+})
+test("unacknowledged nonzero stock blocks only the quantity", async () => {
+  const f = fixture()
+  await f.push()
+  f.state.baseline[0].qty = null
+  f.grid()[1] = ["001", 7250, 100]
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [["price", 7250]])
+  assert.match(f.state.issues[0].message, /store has 10/)
+  assert.equal(f.state.issues.length, 1)
 })
 test("transient failure retries after increasing delays, without repeating quantity", async () => {
   const f = fixture()

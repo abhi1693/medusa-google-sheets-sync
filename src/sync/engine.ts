@@ -16,6 +16,7 @@ import type {
   SyncResult,
   SyncSteps,
   CatalogRow,
+  SyncRow,
   Field,
   Receipt,
   Issue,
@@ -43,7 +44,7 @@ export interface Operations {
   report?(rows: RowReport[]): Promise<void>
   catalog(): Promise<CatalogRow[]>
   apply(
-    before: CatalogRow,
+    before: SyncRow,
     current: CatalogRow,
     field: Field,
     value: number,
@@ -54,7 +55,7 @@ export interface Operations {
 }
 const fields: Field[] = ["price", "qty"]
 const blank = (v: unknown) => v === null || v === ""
-const pendingSheetEdits = (rows: SheetRow[], catalog: CatalogRow[]) => {
+const pendingSheetEdits = (rows: SheetRow[], catalog: SyncRow[]) => {
   const map = new Map(catalog.map((r) => [r.sku, r]))
   return (
     duplicateSkus(rows).size > 0 ||
@@ -87,19 +88,38 @@ async function removeBackup(
   }
 }
 
-function acceptNativeField(
-  before: CatalogRow,
-  native: CatalogRow,
-  field: Field
-) {
+// Inventory links are valid only within a live Medusa lookup. Keep the
+// count and version for detecting concurrent changes, never a write target.
+function syncRow(row: SyncRow): SyncRow {
+  const {
+    sku,
+    variantId,
+    published,
+    priceId,
+    priceSetId,
+    price,
+    qty,
+    stockVersion,
+  } = row
+  return {
+    sku,
+    variantId,
+    published,
+    priceId,
+    priceSetId,
+    price,
+    qty,
+    stockVersion,
+  }
+}
+
+function acceptNativeField(before: SyncRow, native: SyncRow, field: Field) {
   before[field] = native[field]
   if (field === "price") {
     before.priceId = native.priceId
     before.priceSetId = native.priceSetId
   } else {
     before.stockVersion = native.stockVersion
-    before.itemId = native.itemId
-    before.levelId = native.levelId
   }
 }
 
@@ -261,7 +281,7 @@ export async function push(
     )
   const plan = {
     ...newBackup(),
-    catalog,
+    catalog: catalog.map(syncRow),
     preserveBackup: pendingSheetEdits(
       rows.filter((r) => retired.has(r.sku)),
       state.baseline || []
@@ -293,6 +313,7 @@ export async function pull(
   const source = await ops.workbook.read()
   const rows = parseGrid(source.grid, config.headers, config.columns)
   if (!source.grid.length) throw new Conflict("The sheet header is missing.")
+  state.baseline = state.baseline.map(syncRow)
   const baselines = new Map(state.baseline.map((r) => [r.sku, r]))
   const duplicates = duplicateSkus(rows)
   const issues: Issue[] = []
@@ -307,7 +328,7 @@ export async function pull(
       native?.[field] === value &&
       row.variantId === native.variantId &&
       (field === "qty"
-        ? !stockMappingProblem(row, native)
+        ? !stockMappingProblem(native)
         : creatingPrice
           ? !!native.priceId &&
             !!row.priceSetId &&
@@ -325,7 +346,7 @@ export async function pull(
     state.intent = null
     await ops.save(state)
   }
-  const pending: { edit: Intent; before: CatalogRow; native: CatalogRow }[] = []
+  const pending: { edit: Intent; before: SyncRow; native: CatalogRow }[] = []
   const patches: CellPatch[] = []
   const rowIndices = new Map(
     source.grid.slice(1).map((r, index) => [r[0], index + 1])
@@ -339,7 +360,7 @@ export async function pull(
         !baselines.has(row.sku) &&
         !duplicates.has(row.sku)
       ) {
-        const enrolled = { ...published }
+        const enrolled = syncRow(published)
         baselines.set(row.sku, enrolled)
         state.baseline.push(enrolled)
       }
@@ -349,9 +370,12 @@ export async function pull(
   const additions =
     config.twoWay === false
       ? []
-      : Array.from(current.values()).filter(
-          (r) => r.published && !baselines.has(r.sku) && !rowIndices.has(r.sku)
-        )
+      : Array.from(current.values())
+          .filter(
+            (r) =>
+              r.published && !baselines.has(r.sku) && !rowIndices.has(r.sku)
+          )
+          .map(syncRow)
   const displaced = state.displacedCells || []
   state.displacedCells = displaced.filter((entry) =>
     rows.some((r) => r.sku === entry.sku && r[entry.field] === entry.value)
@@ -398,7 +422,7 @@ export async function pull(
         continue
       }
       if (field === "qty") {
-        const problem = stockMappingProblem(before, native)
+        const problem = stockMappingProblem(native)
         if (problem) {
           if (!blank(value) || prior !== null)
             issues.push({ sku: row.sku, field, message: problem })
@@ -434,7 +458,7 @@ export async function pull(
         ) {
           if (store !== prior)
             patches.push({
-              native,
+              native: syncRow(native),
               field,
               rowIndex: rowIndices.get(row.sku)!,
               before: blank(value) ? null : prior,
@@ -491,7 +515,10 @@ export async function pull(
         })
         continue
       }
-      if (store !== prior && store !== value && !createPrice) {
+      // A newly linked empty level can receive its first count. Keep the
+      // last-read cutoff so a recent sale to zero cannot be overwritten.
+      const initialCount = field === "qty" && prior === null && store === 0
+      if (store !== prior && store !== value && !createPrice && !initialCount) {
         issues.push({
           sku: row.sku,
           field,
@@ -578,7 +605,9 @@ export async function pull(
       let receipt: Receipt
       try {
         const version = await ops.apply(
-          before,
+          field === "qty" && before.qty === null && native.qty === 0
+            ? { ...before, qty: 0 }
+            : before,
           native,
           field,
           value,

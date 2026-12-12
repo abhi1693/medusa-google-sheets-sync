@@ -270,10 +270,9 @@ exports.default = async function verify({ container }) {
   })
   const pair = { inventory_item_id: item.id, location_id: warehouse.id }
   await inventory.createInventoryLevels([
-    { ...pair, stocked_quantity: 10 },
+    { ...pair, stocked_quantity: 0 },
     { ...pair, location_id: second.id, stocked_quantity: 7 },
   ])
-  await inventory.createReservationItems({ ...pair, quantity: 3 })
   const { listWorksheetColumns } = require(
     path.join(root, ".medusa/server/src/sync/settings")
   )
@@ -291,7 +290,7 @@ exports.default = async function verify({ container }) {
     row()
       .slice(0, 3)
       .map((cell) => cell.userEnteredValue),
-    [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 10 }]
+    [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 0 }]
   )
   const {
     createStep,
@@ -324,12 +323,33 @@ exports.default = async function verify({ container }) {
         { take: null }
       )
   const initialRuns = (await executions()).length
+  // Simulate an older checkpoint with stale inventory IDs. The first edit
+  // must lock the item selected by the live SKU lookup.
+  const [withoutLinks] = await service.listSheetSyncStates({})
+  Object.assign(
+    withoutLinks.data.baseline.find((r) => r.sku === "001"),
+    {
+      itemId: "obsolete-item",
+      levelId: "obsolete-level",
+      qty: null,
+      stockVersion: undefined,
+    }
+  )
+  await service.updateSheetSyncStates({
+    id: withoutLinks.id,
+    data: withoutLinks.data,
+  })
   // Run consecutive manual imports with no intervening reconciliation.
-  for (const value of [11, 12, 10]) {
+  for (const value of [100, 12, 10]) {
     row()[2] = { userEnteredValue: { numberValue: value } }
     await synchronize(container, "pull")
     const observed = (await catalog(container, options))[0]
     const [checkpoint] = await service.listSheetSyncStates({})
+    const saved = checkpoint.data.baseline.find((r) => r.sku === "001")
+    assert.equal(observed.sku, "001")
+    assert.equal(observed.itemId, item.id)
+    assert.equal("itemId" in saved, false)
+    assert.equal("levelId" in saved, false)
     assert.equal(
       observed.qty,
       value,
@@ -366,6 +386,7 @@ exports.default = async function verify({ container }) {
   console.log(
     "PASS a no-op notification has one trace with four independent step results."
   )
+  await inventory.createReservationItems({ ...pair, quantity: 3 })
   const [prior] = await catalog(container, options)
   const pricing = container.resolve(Modules.PRICING)
   const priceInput = (amount) => ({
@@ -762,7 +783,7 @@ exports.default = async function verify({ container }) {
   assert.ok(pending)
   row()[1] = { userEnteredValue: { numberValue: 3.456 } }
   await assert.rejects(synchronize(container, "push"), /Sheet changed/)
-  await synchronize(container, "push", undefined, pending)
+  await synchronize(container, "push", pending)
   assert.equal((await status(container)).pendingExport, null)
   await assert.rejects(
     GoogleAuth.prototype.request({

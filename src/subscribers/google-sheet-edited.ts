@@ -4,7 +4,7 @@ export default async function edited({
   container,
   event,
 }: SubscriberArgs<{ id: string }>) {
-  await synchronize(container, "reconcile", undefined, undefined, {
+  await synchronize(container, "reconcile", undefined, {
     notificationId: event.data.id,
   })
 }
