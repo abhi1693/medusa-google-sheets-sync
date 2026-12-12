@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.3
+
+Map worksheet columns in Admin, write per-row sync results, and import comma-grouped prices and quantities. Staff can connect with Google sign-in and remove a saved service-account key. [Release and upgrade notes](docs/releases/0.0.3.md)
+
 ## 0.0.2
 
 Manage Sheets connection and sync settings exclusively in Admin. [Release and upgrade notes](docs/releases/0.0.2.md)

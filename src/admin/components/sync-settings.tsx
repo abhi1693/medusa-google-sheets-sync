@@ -1,4 +1,9 @@
 import {
+  defaultColumns,
+  type SheetColumns,
+  type WorksheetColumn,
+} from "../../sync/columns"
+import {
   Alert,
   Button,
   Container,
@@ -11,14 +16,18 @@ import {
   Text,
   usePrompt,
 } from "@medusajs/ui"
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { sdk } from "../lib/client"
 
 export interface Settings {
+  statusColumn?: WorksheetColumn | null
+  columns: SheetColumns
   revision: number
   spreadsheetId: string
   sheetId: number
   tabName: string | null
+  oauthEnabled: boolean
+  googleAccountConnected: boolean
   serviceAccountEmail: string | null
   webhookConfigured: boolean
   verifiedAt: string | null
@@ -45,6 +54,11 @@ const errorText = (e: unknown) =>
 function draftOf(settings: Settings) {
   return {
     revision: settings.revision,
+    mappingEdited: false,
+    statusEdited: false,
+    statusColumn: settings.statusColumn ?? null,
+    selectedHeaders: settings.headers ?? ["", "", ""],
+    columns: settings.columns ?? defaultColumns,
     spreadsheetId: settings.spreadsheetId,
     sheetId: String(settings.sheetId),
     webhookSecret: "",
@@ -69,9 +83,43 @@ export function SettingsPanel({
   const [initial, setInitial] = useState<ReturnType<typeof draftOf> | null>(
     null
   )
-  const [busy, setBusy] = useState<"verify" | "save" | null>(null)
+  const [busy, setBusy] = useState<
+    "verify" | "save" | "oauth" | "disconnect" | null
+  >(null)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
+  const [available, setAvailable] = useState<WorksheetColumn[] | null>(null)
+  const [statusColumns, setStatusColumns] = useState<WorksheetColumn[]>([])
+  const [columnError, setColumnError] = useState("")
+  const [reload, setReload] = useState(0)
+  const openRevision = connection ? undefined : draft?.revision
+  useEffect(() => {
+    if (openRevision === undefined || !settings.spreadsheetId) return
+    let active = true
+    setAvailable(null)
+    setColumnError("")
+    sdk.client
+      .fetch<{
+        revision: number
+        columns: WorksheetColumn[]
+        statusColumns: WorksheetColumn[]
+      }>(settingsEndpoint + "?view=columns")
+      .then((result) => {
+        if (!active) return
+        if (result.revision !== openRevision)
+          throw new Error(
+            "Settings changed. Close this form and reload the page."
+          )
+        setAvailable(result.columns)
+        setStatusColumns(result.statusColumns)
+      })
+      .catch((error) => {
+        if (active) setColumnError(errorText(error))
+      })
+    return () => {
+      active = false
+    }
+  }, [openRevision, settings.spreadsheetId, reload])
   const form = useRef<HTMLFormElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const prompt = usePrompt()
@@ -131,8 +179,33 @@ export function SettingsPanel({
     }
     update({ spreadsheetId: value })
   }
-  async function submit(action: "save" | "verify") {
+  function selectedColumn(index: number) {
+    return available?.find(
+      (option) =>
+        option.letter === draft?.columns[index] &&
+        option.header === draft.selectedHeaders[index]
+    )
+  }
+  async function submit(action: "save" | "verify" | "oauth") {
     if (!draft || busy || !form.current?.reportValidity()) return
+    if (
+      !connection &&
+      draft.mappingEdited &&
+      (new Set(draft.columns).size !== 3 ||
+        !draft.columns.every((_, index) => selectedColumn(index)))
+    ) {
+      setError("Choose three different worksheet columns.")
+      return
+    }
+    if (
+      !connection &&
+      (draft.statusEdited || draft.mappingEdited) &&
+      draft.statusColumn &&
+      draft.columns.includes(draft.statusColumn.letter)
+    ) {
+      setError("Choose a different column for Sync status.")
+      return
+    }
     setBusy(action)
     setError("")
     setMessage("")
@@ -149,11 +222,38 @@ export function SettingsPanel({
           section,
           revision: draft.revision,
           locationId: draft.locationId,
+          ...(draft.mappingEdited
+            ? {
+                columns: draft.columns,
+                selectedHeaders: draft.selectedHeaders,
+              }
+            : {}),
+          ...(draft.statusEdited
+            ? {
+                statusColumn: draft.statusColumn?.letter ?? null,
+                selectedStatusHeader: draft.statusColumn?.header,
+              }
+            : {}),
           currencyCode: draft.currencyCode,
           automatic: draft.automatic,
           twoWay: draft.twoWay,
         }
     try {
+      if (action === "oauth") {
+        const { url } = await sdk.client.fetch<{ url: string }>(
+          settingsEndpoint,
+          {
+            method: "POST",
+            body: {
+              ...body,
+              section: "oauth-start",
+              serviceAccountJson: undefined,
+            },
+          }
+        )
+        window.location.assign(url)
+        return
+      }
       if (action === "verify") {
         const result = await sdk.client.fetch<{
           tabName: string
@@ -175,6 +275,34 @@ export function SettingsPanel({
         setDraft(null)
         setMessage("Settings saved.")
       }
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+  async function disconnect() {
+    if (
+      !draft ||
+      busy ||
+      !(await prompt({
+        title: "Remove saved Google credential?",
+        description:
+          "Sync will pause until you connect a Google account. The worksheet and enrollment are kept.",
+        confirmText: "Remove",
+        cancelText: "Cancel",
+      }))
+    )
+      return
+    setBusy("disconnect")
+    try {
+      const saved = await sdk.client.fetch<Settings>(settingsEndpoint, {
+        method: "POST",
+        body: { section: "disconnect", revision: draft.revision },
+      })
+      onSave(saved)
+      setDraft(null)
+      setMessage("Google credential removed.")
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -219,8 +347,10 @@ export function SettingsPanel({
               {settings.tabName ? settings.tabName + " · " : ""}Tab ID{" "}
               {settings.sheetId}
             </Row>
-            <Row label="Service account">
-              {settings.serviceAccountEmail || "No service account connected"}
+            <Row label="Google authorization">
+              {settings.googleAccountConnected
+                ? "Connected with Google sign-in"
+                : settings.serviceAccountEmail || "No Google account connected"}
             </Row>
             <Row label="Edit notification endpoint">
               <code>/hooks/google-sheets-sync</code>
@@ -253,7 +383,19 @@ export function SettingsPanel({
                   "Price (" + settings.currencyCode.toUpperCase() + ")",
                   settings.locationId ? location + " (Qty)" : "Location (Qty)",
                 ]
-              ).join(" · ")}
+              )
+                .map(
+                  (header, i) =>
+                    (settings.columns ?? defaultColumns)[i] + " · " + header
+                )
+                .join(" / ")}
+            </Row>
+            <Row label="Sync status column">
+              {settings.statusColumn
+                ? settings.statusColumn.letter +
+                  " · " +
+                  (settings.statusColumn.header || "Sync status")
+                : "Automatic"}
             </Row>
             <Row label="Scheduled check">Every minute</Row>
           </>
@@ -327,6 +469,35 @@ export function SettingsPanel({
                           onChange={(e) => update({ sheetId: e.target.value })}
                         />
                       </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={!settings.oauthEnabled || !!busy}
+                          isLoading={busy === "oauth"}
+                          onClick={() => submit("oauth")}
+                        >
+                          Sign in with Google
+                        </Button>
+                        {(settings.serviceAccountEmail ||
+                          settings.googleAccountConnected) && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={!!busy}
+                            onClick={disconnect}
+                          >
+                            {settings.serviceAccountEmail
+                              ? "Remove saved JSON"
+                              : "Disconnect Google account"}
+                          </Button>
+                        )}
+                      </div>
+                      <Text size="small">
+                        {settings.oauthEnabled
+                          ? "Google sign-in verifies and saves this workbook. It replaces the current credential after verification."
+                          : "Google sign-in requires a web OAuth client configured on the server."}
+                      </Text>
                       <div>
                         <Label htmlFor="sheets-account">
                           {settings.serviceAccountEmail
@@ -444,6 +615,119 @@ export function SettingsPanel({
                           }
                         />
                       </div>
+                      <fieldset className="space-y-2">
+                        <legend className="txt-compact-small-plus">
+                          Sheet column mapping
+                        </legend>
+                        {!settings.spreadsheetId ? (
+                          <Text size="small">
+                            Connect a worksheet to choose its columns.
+                          </Text>
+                        ) : columnError ? (
+                          <Alert variant="error" role="alert">
+                            {columnError}
+                          </Alert>
+                        ) : available === null ? (
+                          <Text size="small" role="status">
+                            Loading worksheet columns…
+                          </Text>
+                        ) : !available.length ? (
+                          <Text size="small">
+                            Add text headers to row 1, then refresh the columns.
+                          </Text>
+                        ) : (
+                          ["SKU", "Price", "Quantity"].map((label, index) => (
+                            <div key={label}>
+                              <Label htmlFor={"sheets-column-" + index}>
+                                {label} column
+                              </Label>
+                              <Select
+                                value={selectedColumn(index)?.letter ?? ""}
+                                onValueChange={(letter) => {
+                                  const columns: SheetColumns = [
+                                    ...draft.columns,
+                                  ]
+                                  columns[index] = letter
+                                  const selectedHeaders = [
+                                    ...draft.selectedHeaders,
+                                  ]
+                                  selectedHeaders[index] = available.find(
+                                    (option) => option.letter === letter
+                                  )!.header
+                                  update({
+                                    columns,
+                                    selectedHeaders,
+                                    mappingEdited: true,
+                                  })
+                                }}
+                              >
+                                <Select.Trigger id={"sheets-column-" + index}>
+                                  <Select.Value placeholder="Select a worksheet column" />
+                                </Select.Trigger>
+                                <Select.Content>
+                                  {available.map(({ letter, header }) => (
+                                    <Select.Item key={letter} value={letter}>
+                                      {header
+                                        ? letter + " · " + header
+                                        : letter}
+                                    </Select.Item>
+                                  ))}
+                                </Select.Content>
+                              </Select>
+                            </div>
+                          ))
+                        )}
+                        {available && !columnError && (
+                          <div>
+                            <Label htmlFor="sheets-status-column">
+                              Sync status column
+                            </Label>
+                            <Select
+                              value={draft.statusColumn?.letter ?? "auto"}
+                              onValueChange={(letter) =>
+                                update({
+                                  statusColumn:
+                                    statusColumns.find(
+                                      (column) => column.letter === letter
+                                    ) ?? null,
+                                  statusEdited: true,
+                                })
+                              }
+                            >
+                              <Select.Trigger id="sheets-status-column">
+                                <Select.Value placeholder="Select a worksheet column" />
+                              </Select.Trigger>
+                              <Select.Content>
+                                <Select.Item value="auto">
+                                  Automatic
+                                </Select.Item>
+                                {statusColumns.map(({ letter, header }) => (
+                                  <Select.Item
+                                    key={letter}
+                                    value={letter}
+                                    disabled={draft.columns.includes(letter)}
+                                  >
+                                    {letter +
+                                      " · " +
+                                      (header || "Blank header")}
+                                  </Select.Item>
+                                ))}
+                              </Select.Content>
+                            </Select>
+                          </div>
+                        )}
+                        {settings.spreadsheetId && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            disabled={available === null && !columnError}
+                            onClick={() => setReload((value) => value + 1)}
+                          >
+                            Refresh columns
+                          </Button>
+                        )}
+                      </fieldset>
                       {(draft.locationId !== settings.locationId ||
                         draft.currencyCode.toLowerCase() !==
                           settings.currencyCode) && (

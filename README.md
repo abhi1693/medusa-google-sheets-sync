@@ -18,10 +18,10 @@ In **Settings → Google Sheets Sync**, **Store to Sheet** fills an empty tab an
 
 ## Install
 
-Version 0.0.2 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
+Version 0.0.3 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
 
 ```sh
-npm install @abhi1693/medusa-google-sheets-sync@0.0.2
+npm install @abhi1693/medusa-google-sheets-sync@0.0.3
 ```
 
 Add the plugin to the existing `plugins` array in `medusa-config.ts`. Supply the application’s server-side staff authorization callback. The example uses an application-owned access policy.
@@ -47,10 +47,14 @@ Run `npx medusa db:migrate`, rebuild Admin and start the API and worker. Set a s
 
 1. Enable the **Google Sheets API** and **Google Drive API** in the service account's Cloud project. Share a spreadsheet with the service account as **Editor** and choose an empty tab.
 2. Open **Settings → Google Sheets Sync → Connection → Edit connection**. Paste the spreadsheet URL and the tab’s numeric `gid` (zero is valid). Upload the service-account JSON. Set a random webhook secret of at least 32 characters if using edit notifications. Click **Test connection**, then **Save**. Verification checks Drive trash status, the selected tab, and editor access.
-3. Under **Sync settings**, choose the stock location, currency, direction, and whether automatic sync should run. Click **Store to Sheet** once. This exports SKUs for published and unpublished products.
-4. Edit a numeric price or quantity. **Sheet to Store** imports it immediately on demand. For automatic delivery on user edits, install the notifier below. A scheduled reconciliation runs every minute while automatic sync is enabled and also picks up edits made through the Sheets API.
+3. Under **Sync settings**, choose the stock location, currency, sync direction and worksheet columns for SKU, price and quantity. The defaults are A, B and C. For a worksheet with serial number, SKU, description, price and quantity, use B, D and E. Click **Store to Sheet** once. This exports SKUs for published and unpublished products.
+4. Enter a price or quantity as a number or numeric text. Thousands separators are supported, including Indian grouping (for example, `45,477` or `1,23,456.50`). **Sheet to Store** imports it immediately on demand. For automatic delivery on user edits, install the notifier below. A scheduled reconciliation runs every minute while automatic sync is enabled and also picks up edits made through the Sheets API.
 
 ### Set up edit notifications
+
+Changing only the column mapping keeps the existing SKU enrollment. Choose each field from the headers in row 1 of the connected worksheet. Each dropdown shows its column letter and the actual header, including custom labels. Use **Refresh columns** after editing the layout. Save checks the selected headers again before accepting the mapping. An empty worksheet offers its existing blank columns for the first export. Existing SKU rows retain their order during an export. Sync writes values to mapped columns and preserves column widths, formatting and other columns. The plugin uses the Sheets API row-one grid range for discovery and limits cell writes to the entered value. [Sheets data filters](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/getByDataFilter) · [Sheets update requests](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/request#UpdateCellsRequest)
+
+Update the standalone Apps Script when upgrading an existing connection so edits beyond column C send immediate notifications. The scheduled check also picks up these edits.
 
 Copy the [edit notifier](google/notify.gs) into a standalone Apps Script project owned by an operator with edit access to the sheet. Under **Project Settings → Script properties**, save these four values.
 
@@ -62,6 +66,12 @@ Copy the [edit notifier](google/notify.gs) into a standalone Apps Script project
 | `WEBHOOK_SECRET` | The signing secret saved in Admin |
 
 Run `installGoogleSheetsSync` once and authorize it. Give spreadsheet editors Viewer access to the standalone script project and reserve script editing for integration operators. The signed notification wakes the worker, which reads the configured workbook. Google does not fire the user-edit trigger for the plugin's own writes. [Google installable triggers](https://developers.google.com/apps-script/guides/triggers/installable)
+
+### Google sign-in and sync status
+
+A staff member with permission to manage the connection can use **Sign in with Google** in **Edit connection**. Configure a Google OAuth web client with the Sheets and Drive APIs enabled. Set `SHEETS_OAUTH_CLIENT_ID`, `SHEETS_OAUTH_CLIENT_SECRET` and `SHEETS_OAUTH_REDIRECT_URI` for the API and workers. Register the exact redirect URI for this installation’s Admin Google Sheets Sync page with Google. The Google account needs editor access to the chosen worksheet. The server verifies the workbook before replacing the old credential, and encrypts the offline refresh token with the same stable server key as the service-account credential. Removing the saved JSON or disconnecting Google stops access until staff reconnect. [Google web server authorization](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+In **Edit sync settings → Sync status column**, choose a column from the connected worksheet. A named column keeps its header. A blank column gets the header **Sync status** on the next sync. **Automatic** uses the existing **Sync status** header or adds one after the last occupied column. Successful imports show the result for price and quantity. Rejected edits show the affected field and the reason, including duplicate SKUs, invalid values and reservation conflicts. A later reconciliation updates the feedback after a correction. Blank input rows have an empty status. A full export labels matching rows as exported. Workbook-wide failures, including loss of Google access, appear in Admin Activity. Status is output only and does not participate in imports or export conflict detection.
 
 ## Editing and recovery
 
@@ -96,7 +106,7 @@ docker compose -f compose.yaml -f compose.ci.yaml --profile ci run --rm native
 docker compose -f compose.yaml -f compose.ci.yaml --profile ci down
 ```
 
-The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.2 release notes](docs/releases/0.0.2.md) and the [maintainer release procedure](docs/releasing.md).
+The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.3 release notes](docs/releases/0.0.3.md) and the [maintainer release procedure](docs/releasing.md).
 
 ## License
 

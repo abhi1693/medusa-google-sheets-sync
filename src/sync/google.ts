@@ -1,13 +1,11 @@
+import { statusHeader, type RowReport } from "./row-status"
+import { checkHeaders } from "./grid"
+import { googleScopes, oauthClient, type GoogleCredential } from "./oauth"
+import { columnIndex, columnLetter, defaultColumns } from "./columns"
 import { randomInt, randomUUID } from "node:crypto"
 import { GoogleAuth } from "google-auth-library"
 import { cellValue, type Cell } from "./grid"
-import type {
-  Backup,
-  CatalogRow,
-  ExportPlan,
-  SheetPlan,
-  ResolvedOptions,
-} from "./types"
+import type { Backup, ExportPlan, SheetPlan, ResolvedOptions } from "./types"
 
 type GoogleTab = {
   properties: {
@@ -17,10 +15,6 @@ type GoogleTab = {
   }
   data?: { rowData?: { values?: Cell[] }[] }[]
 }
-const scopes = [
-  "https://www.googleapis.com/auth/spreadsheets",
-  "https://www.googleapis.com/auth/drive.metadata.readonly",
-]
 export class WorkbookUnavailable extends Error {}
 
 function sheetRow(row: (number | string | null)[]) {
@@ -36,15 +30,20 @@ function sheetRow(row: (number | string | null)[]) {
   }
 }
 export class Workbook {
-  private auth: GoogleAuth
+  private indexes: number[]
+  private auth: GoogleAuth | ReturnType<typeof oauthClient>
   constructor(
     private options: Pick<
       ResolvedOptions,
-      "spreadsheetId" | "sheetId" | "headers"
+      "spreadsheetId" | "sheetId" | "headers" | "columns" | "statusColumn"
     >,
-    credentials: { client_email: string; private_key: string }
+    credentials: GoogleCredential
   ) {
-    this.auth = new GoogleAuth({ credentials, scopes })
+    this.indexes = (options.columns ?? defaultColumns).map(columnIndex)
+    if ("refreshToken" in credentials) {
+      this.auth = oauthClient()
+      this.auth.setCredentials({ refresh_token: credentials.refreshToken })
+    } else this.auth = new GoogleAuth({ credentials, scopes: googleScopes })
   }
   async checkActive() {
     const { data } = await this.auth
@@ -60,6 +59,10 @@ export class Workbook {
         const status = error?.response?.status
         const oauth = error?.response?.data
         if (oauth?.error === "invalid_grant" || status === 401) {
+          if (!(this.auth instanceof GoogleAuth))
+            throw new WorkbookUnavailable(
+              "Google authorization expired or was revoked. Sign in again in Connection."
+            )
           const missing =
             oauth?.error_description === "Invalid grant: account not found"
           throw new WorkbookUnavailable(
@@ -140,12 +143,52 @@ export class Workbook {
     })
     return response.data
   }
+  async listColumns() {
+    const { sheetId } = this.options
+    const { sheets } = await this.post<{ sheets: GoogleTab[] }>(
+      "getByDataFilter?fields=sheets(properties(sheetId,gridProperties(columnCount)),data(rowData(values(userEnteredValue))))",
+      {
+        dataFilters: [
+          { gridRange: { sheetId, startRowIndex: 0, endRowIndex: 1 } },
+        ],
+      }
+    )
+    const tab = sheets.find((s) => s.properties.sheetId === sheetId)
+    if (!tab)
+      throw new WorkbookUnavailable(
+        "The connected worksheet could not be found."
+      )
+    const cells = tab.data?.[0]?.rowData?.[0]?.values ?? []
+    const hasHeaders = cells.some(
+      (cell) =>
+        cell?.userEnteredValue &&
+        cell.userEnteredValue.stringValue !== statusHeader
+    )
+    const statusColumns = Array.from(
+      { length: tab.properties.gridProperties.columnCount },
+      (_, index) => ({
+        letter: columnLetter(index),
+        header: cells[index]?.userEnteredValue?.stringValue ?? "",
+      })
+    )
+    const columns = statusColumns.filter(
+      (column) =>
+        column.header !== statusHeader && (!hasHeaders || column.header.trim())
+    )
+    return { columns, statusColumns }
+  }
   async read(sheetId = this.options.sheetId) {
     const result = await this.post<{ sheets: GoogleTab[] }>(
       "getByDataFilter?fields=sheets(properties(sheetId,title,gridProperties),data(rowData(values(userEnteredValue,effectiveFormat(numberFormat(type))))))",
       {
         dataFilters: [
-          { gridRange: { sheetId, startColumnIndex: 0, endColumnIndex: 3 } },
+          {
+            gridRange: {
+              sheetId,
+              startColumnIndex: 0,
+              endColumnIndex: Math.max(...this.indexes) + 1,
+            },
+          },
         ],
         includeGridData: true,
       }
@@ -153,7 +196,7 @@ export class Workbook {
     const tab = result.sheets.find((tab) => tab.properties.sheetId === sheetId)
     if (!tab) throw Error("The configured Google Sheets tab could not be read.")
     const grid = (tab.data?.[0]?.rowData || []).map((row) =>
-      [0, 1, 2].map((i) => cellValue(row.values?.[i]))
+      this.indexes.map((i) => cellValue(row.values?.[i]))
     )
     while (grid.length && grid[grid.length - 1].every((v) => v === null))
       grid.pop()
@@ -162,6 +205,92 @@ export class Workbook {
       rows: tab.properties.gridProperties.rowCount,
       title: tab.properties.title,
     }
+  }
+  async writeStatuses(reports: RowReport[]) {
+    const sheetId = this.options.sheetId
+    const { sheets } = await this.post<{ sheets: GoogleTab[] }>(
+      "getByDataFilter?fields=sheets(properties(sheetId,gridProperties),data(rowData(values(userEnteredValue,effectiveFormat(numberFormat(type))))))",
+      { dataFilters: [{ gridRange: { sheetId } }] }
+    )
+    const tab = sheets.find((tab) => tab.properties.sheetId === sheetId)
+    if (!tab)
+      throw new WorkbookUnavailable(
+        "The connected worksheet could not be found."
+      )
+    const rows = tab.data?.[0]?.rowData || []
+    const header = rows[0]?.values || []
+    checkHeaders(
+      this.indexes.map((i) => cellValue(header[i])),
+      this.options.headers,
+      this.options.columns
+    )
+    const matches = header.flatMap((cell, i) =>
+      cell?.userEnteredValue?.stringValue === statusHeader ? [i] : []
+    )
+    const selected = this.options.statusColumn
+    const selectedIndex = selected ? columnIndex(selected.letter) : undefined
+    if (selected && selectedIndex !== undefined) {
+      const cell = header[selectedIndex]?.userEnteredValue
+      const empty =
+        !cell &&
+        !selected.header &&
+        rows.every((row) => !row.values?.[selectedIndex]?.userEnteredValue)
+      if (
+        selectedIndex >= tab.properties.gridProperties.columnCount ||
+        this.indexes.includes(selectedIndex) ||
+        (!empty && cell?.stringValue !== (selected.header || statusHeader))
+      )
+        throw new WorkbookUnavailable(
+          "The mapped Sync status column changed. Refresh the columns in Sync settings and select it again."
+        )
+    }
+    if (!selected && (matches.length > 1 || this.indexes.includes(matches[0])))
+      throw new WorkbookUnavailable(
+        "Use one separate Sync status column, outside the SKU, price and quantity mapping."
+      )
+    // Append after all occupied cells, including merchant columns without a header.
+    const outputIndex =
+      selectedIndex ??
+      matches[0] ??
+      rows.reduce(
+        (last, row) =>
+          (row.values || []).reduce(
+            (n, cell, i) => (cell?.userEnteredValue ? Math.max(n, i + 1) : n),
+            last
+          ),
+        Math.max(...this.indexes) + 1
+      )
+    const requests: unknown[] = []
+    if (outputIndex >= tab.properties.gridProperties.columnCount)
+      requests.push({
+        appendDimension: {
+          sheetId,
+          dimension: "COLUMNS",
+          length: outputIndex + 1 - tab.properties.gridProperties.columnCount,
+        },
+      })
+    const known = new Map(
+      reports.map((report) => [JSON.stringify(report.values), report.message])
+    )
+    for (const [rowIndex, row] of rows.entries()) {
+      const values = this.indexes.map((i) => cellValue(row.values?.[i]))
+      const message =
+        rowIndex === 0
+          ? selected?.header || statusHeader
+          : values.every((v) => v === null || v === "")
+            ? ""
+            : (known.get(JSON.stringify(values)) ?? "Pending sync")
+      const current = row.values?.[outputIndex]?.userEnteredValue
+      if (current?.stringValue === message || (!current && !message)) continue
+      requests.push({
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: outputIndex },
+          rows: [sheetRow([message || null])],
+          fields: "userEnteredValue",
+        },
+      })
+    }
+    if (requests.length) await this.post("batchUpdate", { requests })
   }
   async hasBackup(id: number) {
     const response = await this.auth.request<{ sheets: GoogleTab[] }>({
@@ -186,7 +315,10 @@ export class Workbook {
                 sheetId: plan.backupId,
                 title,
                 hidden: true,
-                gridProperties: { rowCount: 1, columnCount: 3 },
+                gridProperties: {
+                  rowCount: 1,
+                  columnCount: Math.max(...this.indexes) + 1,
+                },
               },
             },
           },
@@ -201,13 +333,20 @@ export class Workbook {
       throw new Error("The pending batch ID belongs to a different tab.")
     }
   }
-  async export(plan: ExportPlan, gridRows: number) {
+  async export(plan: ExportPlan, gridRows: number, grid: unknown[][]) {
     const sheetId = this.options.sheetId
-    const rows = [
-      this.options.headers,
-      ...plan.catalog.map((r: CatalogRow) => [r.sku, r.price, r.qty]),
-    ].map(sheetRow)
+    const remaining = new Map(plan.catalog.map((row) => [row.sku, row]))
+    const rows: (string | number | null)[][] = [this.options.headers]
+    // Keep the merchant's other cells on the same row as their SKU.
+    for (const [sku] of grid.slice(1)) {
+      const row = typeof sku === "string" ? remaining.get(sku) : undefined
+      rows.push(row ? [row.sku, row.price, row.qty] : [null, null, null])
+      if (row) remaining.delete(row.sku)
+    }
     const requests: unknown[] = [this.copyTab(plan)]
+    const appendAt = rows.length
+    for (const row of remaining.values())
+      rows.push([row.sku, row.price, row.qty])
     if (rows.length > gridRows)
       requests.push({
         appendDimension: {
@@ -216,13 +355,26 @@ export class Workbook {
           length: rows.length - gridRows,
         },
       })
-    requests.push({
-      updateCells: {
-        range: { sheetId, startColumnIndex: 0, endColumnIndex: 3 },
-        rows,
-        fields: "userEnteredValue",
-      },
-    })
+    if (grid.length && remaining.size)
+      requests.push({
+        insertDimension: {
+          range: {
+            sheetId,
+            dimension: "ROWS",
+            startIndex: appendAt,
+            endIndex: rows.length,
+          },
+          inheritFromBefore: true,
+        },
+      })
+    for (const [field, columnIndex] of this.indexes.entries())
+      requests.push({
+        updateCells: {
+          start: { sheetId, rowIndex: 0, columnIndex },
+          rows: rows.map((row) => sheetRow([row[field]])),
+          fields: "userEnteredValue",
+        },
+      })
     await this.post("batchUpdate", { requests })
   }
   private copyTab(plan: Backup) {
@@ -241,7 +393,7 @@ export class Workbook {
           start: {
             sheetId: this.options.sheetId,
             rowIndex,
-            columnIndex: field === "price" ? 1 : 2,
+            columnIndex: this.indexes[field === "price" ? 1 : 2],
           },
           rows: [{ values: [{ userEnteredValue: { numberValue: after } }] }],
           fields: "userEnteredValue",
@@ -300,8 +452,8 @@ export class Workbook {
           source: {
             sheetId: plan.backupId,
             startRowIndex: 0,
-            startColumnIndex: 0,
-            endColumnIndex: 1,
+            startColumnIndex: this.indexes[0],
+            endColumnIndex: this.indexes[0] + 1,
           },
           destination: { ...keyColumn, startRowIndex: 0, endRowIndex: 1 },
           pasteType: "PASTE_VALUES",
@@ -373,25 +525,25 @@ export class Workbook {
           inheritFromBefore: true,
         },
       },
-      {
+      ...this.indexes.map((column, i) => ({
         copyPaste: {
           source: {
             sheetId: scratch,
             startRowIndex: 0,
             endRowIndex: n,
-            startColumnIndex: 2,
-            endColumnIndex: 5,
+            startColumnIndex: 2 + i,
+            endColumnIndex: 3 + i,
           },
           destination: {
             sheetId,
             startRowIndex: appendAt,
             endRowIndex: appendAt + n,
-            startColumnIndex: 0,
-            endColumnIndex: 3,
+            startColumnIndex: column,
+            endColumnIndex: column + 1,
           },
           pasteType: "PASTE_VALUES",
         },
-      },
+      })),
       { deleteSheet: { sheetId: scratch } },
     ]
   }

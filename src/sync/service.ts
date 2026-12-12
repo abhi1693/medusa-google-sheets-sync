@@ -1,3 +1,4 @@
+import { HeaderMismatch } from "./grid"
 import type {
   IStockLocationService,
   ICurrencyModuleService,
@@ -127,13 +128,27 @@ export async function synchronize(
       const resolved: ResolvedOptions = {
         ...config,
         currencyDigits: digits,
-        headers,
+        headers: config.columnHeaders ?? headers,
         twoWay: direction === "pull" ? false : config.twoWay !== false,
       }
       const workbook = new Workbook(resolved, credentials)
       await workbook.checkActive()
       const ops = {
         workbook,
+        report: async (reports: Parameters<Workbook["writeStatuses"]>[0]) => {
+          try {
+            await workbook.writeStatuses(reports)
+          } catch (error) {
+            if (
+              error instanceof WorkbookUnavailable ||
+              error instanceof HeaderMismatch
+            )
+              throw error
+            throw new Conflict(
+              "Store changes were checked, but the Sync status column could not be updated. Check worksheet edit access and retry."
+            )
+          }
+        },
         catalog: () => catalog(scope, config),
         apply: applyValue.bind(null, scope, resolved),
         checkpoint: journal.checkpoint,
@@ -141,15 +156,27 @@ export async function synchronize(
       }
       if (cancelExport !== undefined && direction === "push")
         await abandonExport(state, ops, cancelExport)
-      else if (direction === "push") await push(state, resolved, ops)
-      else await pull(state, resolved, ops)
+      else if (direction === "push") {
+        await push(state, resolved, ops)
+        await ops.report(
+          (state.baseline || []).map((row) => ({
+            values: [row.sku, row.price, row.qty],
+            message: "Exported to sheet",
+          }))
+        )
+      } else await pull(state, resolved, ops)
     } catch (error) {
       state.lastError =
-        error instanceof Conflict || error instanceof WorkbookUnavailable
+        error instanceof Conflict ||
+        error instanceof WorkbookUnavailable ||
+        error instanceof HeaderMismatch
           ? error.message
           : "Sync failed. Check the workbook, Google access and worker logs."
       await save(state, false)
-      if (error instanceof WorkbookUnavailable)
+      if (
+        error instanceof WorkbookUnavailable ||
+        error instanceof HeaderMismatch
+      )
         throw new Conflict(error.message)
       throw error instanceof Conflict ? error : new Error(state.lastError)
     }

@@ -53,7 +53,7 @@ test("the installer identifies invalid properties without disclosing their value
   }
 })
 
-test("the shipped Google trigger signs a bulk paste and ignores unrelated tabs and columns", () => {
+test("the shipped Google trigger signs a bulk paste and ignores unrelated tabs and delivers edits outside A:C", () => {
   const properties = {
     SPREADSHEET_ID: "file",
     SHEET_ID: "0",
@@ -87,9 +87,8 @@ test("the shipped Google trigger signs a bulk paste and ignores unrelated tabs a
     },
   })
   script.notifyStoreOfEdit(edit(5, 2))
-  script.notifyStoreOfEdit(edit(0, 4))
   assert.equal(requests.length, 0)
-  script.notifyStoreOfEdit(edit(0, 1))
+  script.notifyStoreOfEdit(edit(0, 5))
   const { url, options } = requests[0],
     body = JSON.parse(options.payload)
   assert.equal(url, properties.NOTIFY_URL)

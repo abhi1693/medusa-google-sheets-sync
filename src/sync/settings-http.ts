@@ -5,6 +5,7 @@ import type {
 import {
   changeSettings,
   moduleFor,
+  listWorksheetColumns,
   readSettings,
   SettingsError,
 } from "./settings"
@@ -12,7 +13,7 @@ import {
 export async function settingsRequest(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse,
-  action: "read" | "save" | "verify"
+  action: "read" | "save" | "verify" | "columns"
 ) {
   res.setHeader("Cache-Control", "private, no-store")
   const config = moduleFor(req.scope).config
@@ -26,9 +27,19 @@ export async function settingsRequest(
   )
     return res.sendStatus(403)
   try {
+    if (action === "columns")
+      return res.json(await listWorksheetColumns(req.scope))
     if (action === "verify")
       return res.json(await changeSettings(req.scope, req.body, true))
-    if (action === "save") await changeSettings(req.scope, req.body)
+    if (action === "save") {
+      const result = await changeSettings(
+        req.scope,
+        req.body,
+        false,
+        req.auth_context.actor_id
+      )
+      if ("url" in result) return res.json(result)
+    }
     return res.json({
       ...(await readSettings(req.scope)),
       canManage: await config.authorize(req, "settings.manage"),

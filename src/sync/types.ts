@@ -1,3 +1,4 @@
+import type { SheetColumns, WorksheetColumn } from "./columns"
 import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http"
 
 export interface SyncOptions {
@@ -9,6 +10,9 @@ export interface SyncOptions {
 }
 
 export interface SyncSettings {
+  statusColumn?: WorksheetColumn | null
+  columnHeaders?: SheetColumns
+  columns?: SheetColumns
   spreadsheetId: string
   sheetId: number
   locationId: string

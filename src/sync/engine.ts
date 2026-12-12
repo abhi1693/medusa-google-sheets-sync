@@ -1,6 +1,13 @@
+import { rowReports, type RowReport } from "./row-status"
 import { randomInt, randomUUID } from "node:crypto"
 import { Conflict } from "./catalog"
-import { digest, duplicateSkus, parseGrid, validNumber } from "./grid"
+import {
+  digest,
+  duplicateSkus,
+  parseGrid,
+  sheetNumber,
+  validNumber,
+} from "./grid"
 import type { Workbook } from "./google"
 import type {
   CatalogRow,
@@ -24,6 +31,7 @@ export interface Operations {
     | "removeBackup"
     | "cancelBatch"
   >
+  report?(rows: RowReport[]): Promise<void>
   catalog(): Promise<CatalogRow[]>
   apply(
     before: CatalogRow,
@@ -107,7 +115,7 @@ async function finishChanges(
     const source = copy.grid[patch.rowIndex] || []
     if (
       source[0] === patch.native.sku &&
-      source[patch.field === "price" ? 1 : 2] === patch.before
+      sheetNumber(source[patch.field === "price" ? 1 : 2]) === patch.before
     ) {
       const row = baselines.get(patch.native.sku)
       if (row) acceptNativeField(row, patch.native, patch.field)
@@ -213,7 +221,7 @@ export async function push(
         throw new Conflict(
           "Sheet changed during the interrupted export. Inspect the pending export before retrying."
         )
-      await ops.workbook.export(plan, source.rows)
+      await ops.workbook.export(plan, source.rows, source.grid)
     }
     return finishExport(state, ops)
   }
@@ -226,7 +234,7 @@ export async function push(
       "A store write is being reconciled. Wait for the next sheet read."
     )
   const source = await ops.workbook.read()
-  const rows = parseGrid(source.grid, config.headers)
+  const rows = parseGrid(source.grid, config.headers, config.columns)
   const catalog = await ops.catalog()
   const variantIds = new Map(catalog.map((r) => [r.sku, r.variantId]))
   const retired = new Set(
@@ -253,7 +261,7 @@ export async function push(
   }
   state.exportPlan = plan
   await ops.save(state)
-  await ops.workbook.export(plan, source.rows)
+  await ops.workbook.export(plan, source.rows, source.grid)
   await finishExport(state, ops)
 }
 
@@ -274,7 +282,7 @@ export async function pull(
   if (!state.baseline) return
   const started = new Date().toISOString()
   const source = await ops.workbook.read()
-  const rows = parseGrid(source.grid, config.headers)
+  const rows = parseGrid(source.grid, config.headers, config.columns)
   if (!source.grid.length) throw new Conflict("The sheet header is missing.")
   const baselines = new Map(state.baseline.map((r) => [r.sku, r]))
   const duplicates = duplicateSkus(rows)
@@ -470,6 +478,7 @@ export async function pull(
           ...state.recent,
         ].slice(0, 100)
         before[field] = value
+        native[field] = value
       } catch (error) {
         if (!(error instanceof Conflict)) throw error
         const issue = { ...edit, message: error.message }
@@ -497,5 +506,21 @@ export async function pull(
     await finishChanges(state, ops, plan)
   } else {
     await ops.save(state)
+  }
+  if (ops.report) {
+    const checked = source.grid.map((row) => [...row])
+    for (const patch of patches)
+      checked[patch.rowIndex][patch.field === "price" ? 1 : 2] = patch.after
+    for (const row of additions) checked.push([row.sku, row.price, row.qty])
+    await ops.report(
+      rowReports(checked, current, [
+        ...issues,
+        ...(state.displacedCells ?? []).map((cell) => ({
+          sku: cell.sku,
+          field: cell.field,
+          message: "Review the concurrent edit in " + cell.backupTitle + ".",
+        })),
+      ])
+    )
   }
 }

@@ -40,8 +40,7 @@ function notifyStoreOfEdit(e) {
   const sheetId = e.range.getSheet().getSheetId()
   if (
     e.source.getId() !== p.SPREADSHEET_ID ||
-    sheetId !== Number(p.SHEET_ID) ||
-    e.range.getColumn() > 3
+    sheetId !== Number(p.SHEET_ID)
   )
     return
   const body = {
