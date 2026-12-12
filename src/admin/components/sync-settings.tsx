@@ -33,6 +33,7 @@ export interface Settings {
   verifiedAt: string | null
   locationId: string
   currencyCode: string
+  sortBySku: boolean
   twoWay: boolean
   automatic: boolean
   locations: { id: string; name: string }[]
@@ -65,6 +66,7 @@ function draftOf(settings: Settings) {
     serviceAccountJson: "",
     locationId: settings.locationId,
     currencyCode: settings.currencyCode.toUpperCase(),
+    sortBySku: settings.sortBySku,
     twoWay: settings.twoWay,
     automatic: settings.automatic,
   }
@@ -236,6 +238,7 @@ export function SettingsPanel({
             : {}),
           currencyCode: draft.currencyCode,
           automatic: draft.automatic,
+          sortBySku: draft.sortBySku,
           twoWay: draft.twoWay,
         }
     try {
@@ -368,6 +371,9 @@ export function SettingsPanel({
           <>
             <Row label="Automatic sync">
               {settings.automatic ? "Enabled" : "Paused"}
+            </Row>
+            <Row label="Row order">
+              {settings.sortBySku ? "SKU (A–Z)" : "Keep sheet order"}
             </Row>
             <Row label="Direction">
               {settings.twoWay ? "Two-way" : "Sheet to Store"}
@@ -560,6 +566,25 @@ export function SettingsPanel({
                           checked={draft.automatic}
                           onCheckedChange={(automatic) => update({ automatic })}
                         />
+                      </div>
+                      <div>
+                        <div className="flex justify-between gap-3">
+                          <Label htmlFor="sheets-sort-sku">
+                            Sort rows by SKU (A–Z)
+                          </Label>
+                          <Switch
+                            id="sheets-sort-sku"
+                            checked={draft.sortBySku}
+                            onCheckedChange={(sortBySku) =>
+                              update({ sortBySku })
+                            }
+                          />
+                        </div>
+                        <Text size="small" className="mt-1 text-ui-fg-subtle">
+                          After each sync, sort complete rows by the mapped SKU
+                          column. The header stays in place. Serial numbers move
+                          with their rows.
+                        </Text>
                       </div>
                       <div>
                         <Label htmlFor="sheets-mode">Sync direction</Label>

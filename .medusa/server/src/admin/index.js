@@ -36,6 +36,7 @@ function draftOf(settings) {
     serviceAccountJson: "",
     locationId: settings.locationId,
     currencyCode: settings.currencyCode.toUpperCase(),
+    sortBySku: settings.sortBySku,
     twoWay: settings.twoWay,
     automatic: settings.automatic
   };
@@ -160,6 +161,7 @@ function SettingsPanel({
       } : {},
       currencyCode: draft.currencyCode,
       automatic: draft.automatic,
+      sortBySku: draft.sortBySku,
       twoWay: draft.twoWay
     };
     try {
@@ -258,6 +260,7 @@ function SettingsPanel({
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Last verified on save", children: settings.verifiedAt ? new Date(settings.verifiedAt).toLocaleString() : "No saved verification yet" })
     ] }) : /* @__PURE__ */ jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Automatic sync", children: settings.automatic ? "Enabled" : "Paused" }),
+      /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Row order", children: settings.sortBySku ? "SKU (A–Z)" : "Keep sheet order" }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Direction", children: settings.twoWay ? "Two-way" : "Sheet to Store" }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Stock location", children: location }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Price currency", children: settings.currencyCode.toUpperCase() }),
@@ -413,6 +416,20 @@ function SettingsPanel({
                               onCheckedChange: (automatic) => update({ automatic })
                             }
                           )
+                        ] }),
+                        /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
+                          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "flex justify-between gap-3", children: [
+                            /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-sort-sku", children: "Sort rows by SKU (A–Z)" }),
+                            /* @__PURE__ */ jsxRuntime.jsx(
+                              ui.Switch,
+                              {
+                                id: "sheets-sort-sku",
+                                checked: draft.sortBySku,
+                                onCheckedChange: (sortBySku) => update({ sortBySku })
+                              }
+                            )
+                          ] }),
+                          /* @__PURE__ */ jsxRuntime.jsx(ui.Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "After each sync, sort complete rows by the mapped SKU column. The header stays in place. Serial numbers move with their rows." })
                         ] }),
                         /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
                           /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-mode", children: "Sync direction" }),

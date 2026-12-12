@@ -13,6 +13,7 @@ export interface SyncSettings {
     locationId: string;
     currencyDigits?: number;
     currencyCode: string;
+    sortBySku?: boolean;
     twoWay: boolean;
     automatic: boolean;
     webhookSecret: string;

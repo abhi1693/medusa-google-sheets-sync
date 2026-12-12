@@ -35,7 +35,12 @@ export class Workbook {
   constructor(
     private options: Pick<
       ResolvedOptions,
-      "spreadsheetId" | "sheetId" | "headers" | "columns" | "statusColumn"
+      | "spreadsheetId"
+      | "sheetId"
+      | "headers"
+      | "columns"
+      | "statusColumn"
+      | "sortBySku"
     >,
     credentials: GoogleCredential
   ) {
@@ -289,6 +294,33 @@ export class Workbook {
           fields: "userEnteredValue",
         },
       })
+    }
+    // Sort last so every status uses the row positions just read. Omitting
+    // column bounds keeps all merchant cells attached to the same SKU.
+    if (this.options.sortBySku) {
+      const dimensionIndex = this.indexes[0]
+      const keys = rows
+        .slice(1)
+        .map(
+          (row) =>
+            row.values?.[dimensionIndex]?.userEnteredValue?.stringValue || ""
+        )
+      const order = new Intl.Collator("en", { sensitivity: "base" })
+      if (
+        keys.some(
+          (key, i) =>
+            i > 0 &&
+            key &&
+            (!keys[i - 1] || order.compare(keys[i - 1], key) > 0)
+        )
+      ) {
+        requests.push({
+          sortRange: {
+            range: { sheetId, startRowIndex: 1, endRowIndex: rows.length },
+            sortSpecs: [{ dimensionIndex, sortOrder: "ASCENDING" }],
+          },
+        })
+      }
     }
     if (requests.length) await this.post("batchUpdate", { requests })
   }

@@ -50,6 +50,7 @@ interface Stored {
   sheetId?: number
   locationId?: string
   currencyCode?: string
+  sortBySku?: boolean
   twoWay?: boolean
   automatic?: boolean
   credential?: string | null
@@ -129,6 +130,7 @@ export async function runtime(scope: MedusaContainer) {
     sheetId: saved.sheetId ?? 0,
     locationId: saved.locationId ?? "",
     currencyCode: saved.currencyCode ?? "inr",
+    sortBySku: saved.sortBySku === true,
     twoWay: saved.twoWay ?? true,
     automatic: saved.automatic ?? true,
     webhookSecret: saved.webhook ? open(saved.webhook) : "",
@@ -198,6 +200,7 @@ export async function readSettings(scope: MedusaContainer) {
     sheetId: config.sheetId,
     locationId: config.locationId,
     currencyCode: config.currencyCode,
+    sortBySku: config.sortBySku,
     twoWay: config.twoWay,
     automatic: config.automatic,
     serviceAccountEmail:
@@ -291,6 +294,7 @@ async function syncInput(
   if (
     !locationId ||
     !/^[a-z]{3}$/.test(currencyCode) ||
+    (input.sortBySku !== undefined && typeof input.sortBySku !== "boolean") ||
     typeof input.twoWay !== "boolean" ||
     typeof input.automatic !== "boolean"
   )
@@ -319,6 +323,9 @@ async function syncInput(
     ...(columns ? { columns } : {}),
     locationId,
     currencyCode,
+    ...(typeof input.sortBySku === "boolean"
+      ? { sortBySku: input.sortBySku }
+      : {}),
     twoWay: input.twoWay,
     automatic: input.automatic,
   }

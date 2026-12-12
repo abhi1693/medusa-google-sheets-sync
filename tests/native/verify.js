@@ -101,7 +101,29 @@ exports.default = async function verify({ container }) {
             })
           )
         }
-        if (r.sortRange)
+        if (r.sortRange?.range.sheetId === 0) {
+          const { range, sortSpecs } = r.sortRange
+          assert.deepEqual(range, {
+            sheetId: 0,
+            startRowIndex: 1,
+            endRowIndex: sheets.get(0).length,
+          })
+          assert.deepEqual(sortSpecs, [
+            { dimensionIndex: 1, sortOrder: "ASCENDING" },
+          ])
+          const tab = sheets.get(0)
+          tab.splice(
+            1,
+            tab.length - 1,
+            ...tab
+              .slice(1)
+              .sort((a, b) =>
+                a.values[1].userEnteredValue.stringValue.localeCompare(
+                  b.values[1].userEnteredValue.stringValue
+                )
+              )
+          )
+        } else if (r.sortRange)
           sheets
             .get(r.sortRange.range.sheetId)
             .sort(
@@ -914,6 +936,33 @@ exports.default = async function verify({ container }) {
   const before = structuredClone(layout())
   await synchronize(container, "push")
   assert.deepEqual(layout(), before)
+  const initialSettings = await readSettings(container)
+  assert.equal(initialSettings.sortBySku, false)
+  await changeSettings(container, {
+    ...mapped,
+    revision: initialSettings.revision,
+    sortBySku: true,
+  })
+  assert.equal((await readSettings(container)).sortBySku, true)
+  const sorted = [
+    before[0],
+    ...before
+      .slice(1)
+      .sort((a, b) =>
+        a[1].userEnteredValue.stringValue.localeCompare(
+          b[1].userEnteredValue.stringValue
+        )
+      ),
+  ]
+  assert.notDeepEqual(sorted, before)
+  const runsBeforeSort = (await executions()).length
+  await synchronize(container, "reconcile")
+  assert.deepEqual(layout(), sorted)
+  await synchronize(container, "reconcile")
+  assert.equal((await executions()).length, runsBeforeSort)
+  console.log(
+    "PASS optional whole-row SKU sorting preserves merchant columns and creates no store edits."
+  )
   process.env.SHEETS_OAUTH_CLIENT_ID = "fixture-client"
   process.env.SHEETS_OAUTH_CLIENT_SECRET = "fixture-secret"
   process.env.SHEETS_OAUTH_REDIRECT_URI =

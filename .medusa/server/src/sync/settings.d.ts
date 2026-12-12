@@ -21,6 +21,7 @@ interface Stored {
     sheetId?: number;
     locationId?: string;
     currencyCode?: string;
+    sortBySku?: boolean;
     twoWay?: boolean;
     automatic?: boolean;
     credential?: string | null;
@@ -59,6 +60,7 @@ export declare function readSettings(scope: MedusaContainer): Promise<{
     sheetId: number;
     locationId: string;
     currencyCode: string;
+    sortBySku: boolean | undefined;
     twoWay: boolean;
     automatic: boolean;
     serviceAccountEmail: string | null;
