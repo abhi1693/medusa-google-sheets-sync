@@ -9,7 +9,11 @@ const {
 const { verifyNotification } = require("../.medusa/server/src/sync/notify")
 const { initialState } = require("../.medusa/server/src/sync/types")
 const { Conflict } = require("../.medusa/server/src/sync/catalog")
-const { cellValue, validNumber } = require("../.medusa/server/src/sync/grid")
+const {
+  cellValue,
+  sheetNumber,
+  validNumber,
+} = require("../.medusa/server/src/sync/grid")
 
 function fixture() {
   const options = { headers: ["SKU", "Price (INR)", "Office (Qty)"] }
@@ -327,6 +331,44 @@ test("a missing native mapping is reported and a blank does not suppress a later
   await f.pull()
   assert.deepEqual(f.state.issues.map((i) => i.field).sort(), ["price", "qty"])
 })
+test("numeric sheet text supports international and Indian grouping without guessing malformed values", () => {
+  for (const [text, expected] of [
+    ["45,477", 45477],
+    [" 1,23,456.50 ", 123456.5],
+    ["1,234,567.89", 1234567.89],
+    ["45477", 45477],
+    ["0", 0],
+    ["00,001", 1],
+  ])
+    assert.equal(sheetNumber(text), expected)
+  for (const text of [
+    "",
+    "45,47",
+    "4,,477",
+    "1,234,56",
+    "12.345,67",
+    "1e3",
+    "1,000.00000000000000001",
+    "9007199254740993",
+  ])
+    assert.equal(sheetNumber(text), text)
+})
+
+test("grouped text imports once and a later native change updates the same cell", async () => {
+  const f = fixture()
+  await f.push()
+  f.grid()[1][1] = "45,477"
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [["price", 45477]])
+  f.native.price = 46000
+  await f.pull()
+  assert.equal(f.grid()[1][1], 46000)
+  assert.equal(f.state.baseline[0].price, 46000)
+  assert.deepEqual(f.state.issues, [])
+  assert.equal(f.copies.size, 0)
+})
+
 test("currency precision and accepting a native zero", async () => {
   assert.equal(validNumber("price", 1.234, 3), true)
   assert.equal(validNumber("price", 1.23, 0), false)

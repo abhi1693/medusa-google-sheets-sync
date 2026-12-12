@@ -760,15 +760,15 @@ exports.default = async function verify({ container }) {
     sheets
       .get(0)
       .find((r) => r.values[1]?.userEnteredValue?.stringValue === "001").values
-  mappedRow()[3] = { userEnteredValue: { numberValue: 4.123 } }
-  mappedRow()[4] = { userEnteredValue: { numberValue: 21 } }
+  mappedRow()[3] = textCell("45,477")
+  mappedRow()[4] = textCell("1,234")
   await synchronize(container, "reconcile")
   const [edited] = await catalog(
     container,
     { ...options, currencyCode: "kwd" },
     "001"
   )
-  assert.deepEqual([edited.price, edited.qty], [4.123, 21])
+  assert.deepEqual([edited.price, edited.qty], [45477, 1234])
   assert.equal(
     mappedRow()[6].userEnteredValue.stringValue,
     "Price synced. Quantity synced"

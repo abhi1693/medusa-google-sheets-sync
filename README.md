@@ -48,7 +48,7 @@ Run `npx medusa db:migrate`, rebuild Admin and start the API and worker. Set a s
 1. Enable the **Google Sheets API** and **Google Drive API** in the service account's Cloud project. Share a spreadsheet with the service account as **Editor** and choose an empty tab.
 2. Open **Settings → Google Sheets Sync → Connection → Edit connection**. Paste the spreadsheet URL and the tab’s numeric `gid` (zero is valid). Upload the service-account JSON. Set a random webhook secret of at least 32 characters if using edit notifications. Click **Test connection**, then **Save**. Verification checks Drive trash status, the selected tab, and editor access.
 3. Under **Sync settings**, choose the stock location, currency, sync direction and worksheet columns for SKU, price and quantity. The defaults are A, B and C. For a worksheet with serial number, SKU, description, price and quantity, use B, D and E. Click **Store to Sheet** once. This exports SKUs for published and unpublished products.
-4. Edit a numeric price or quantity. **Sheet to Store** imports it immediately on demand. For automatic delivery on user edits, install the notifier below. A scheduled reconciliation runs every minute while automatic sync is enabled and also picks up edits made through the Sheets API.
+4. Enter a price or quantity as a number or numeric text. Thousands separators are supported, including Indian grouping (for example, `45,477` or `1,23,456.50`). **Sheet to Store** imports it immediately on demand. For automatic delivery on user edits, install the notifier below. A scheduled reconciliation runs every minute while automatic sync is enabled and also picks up edits made through the Sheets API.
 
 ### Set up edit notifications
 

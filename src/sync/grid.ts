@@ -26,6 +26,28 @@ export function cellValue(cell?: Cell): unknown {
   return value.stringValue ?? value.numberValue ?? null
 }
 
+// Only price and stock fields use this conversion. SKUs and headers are literal.
+export function sheetNumber(value: unknown): unknown {
+  if (typeof value !== "string") return value
+  const text = value.trim()
+  if (
+    !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/.test(
+      text
+    )
+  )
+    return value
+  const [whole, decimal = ""] = text.replaceAll(",", "").split(".")
+  const fraction = decimal.replace(/0+$/, "")
+  const normalized =
+    whole.replace(/^0+(?=\d)/, "") + (fraction ? "." + fraction : "")
+  const number = Number(normalized)
+  // Reject text that would silently round to a different price or quantity.
+  return fraction.length <= 100 &&
+    number.toFixed(fraction.length) === normalized
+    ? number
+    : value
+}
+
 export class HeaderMismatch extends Error {}
 export function checkHeaders(
   row: unknown[],
@@ -50,8 +72,8 @@ export function parseGrid(
     .filter((row) => row.some((value) => value !== null && value !== ""))
     .map(([sku, price, qty]) => ({
       sku: typeof sku === "string" ? sku : "",
-      price: price ?? null,
-      qty: qty ?? null,
+      price: sheetNumber(price) ?? null,
+      qty: sheetNumber(qty) ?? null,
     }))
 }
 

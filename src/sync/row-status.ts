@@ -1,3 +1,4 @@
+import { sheetNumber } from "./grid"
 import type { CatalogRow, Issue } from "./types"
 
 export const statusHeader = "Sync status"
@@ -35,7 +36,7 @@ export function rowReports(
         },
       ]
     const details = (["price", "qty"] as const).flatMap((field, index) => {
-      const value = values[index + 1]
+      const value = sheetNumber(values[index + 1])
       const label = field === "price" ? "Price" : "Quantity"
       const problem = problems.find((issue) => issue.field === field)
       if (problem) return [label + " failed — " + problem.message]

@@ -1,7 +1,13 @@
 import { rowReports, type RowReport } from "./row-status"
 import { randomInt, randomUUID } from "node:crypto"
 import { Conflict } from "./catalog"
-import { digest, duplicateSkus, parseGrid, validNumber } from "./grid"
+import {
+  digest,
+  duplicateSkus,
+  parseGrid,
+  sheetNumber,
+  validNumber,
+} from "./grid"
 import type { Workbook } from "./google"
 import type {
   CatalogRow,
@@ -109,7 +115,7 @@ async function finishChanges(
     const source = copy.grid[patch.rowIndex] || []
     if (
       source[0] === patch.native.sku &&
-      source[patch.field === "price" ? 1 : 2] === patch.before
+      sheetNumber(source[patch.field === "price" ? 1 : 2]) === patch.before
     ) {
       const row = baselines.get(patch.native.sku)
       if (row) acceptNativeField(row, patch.native, patch.field)

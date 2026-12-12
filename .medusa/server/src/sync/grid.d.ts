@@ -13,6 +13,7 @@ export interface Cell {
     };
 }
 export declare function cellValue(cell?: Cell): unknown;
+export declare function sheetNumber(value: unknown): unknown;
 export declare class HeaderMismatch extends Error {
 }
 export declare function checkHeaders(row: unknown[], headers: string[], columns?: import("./columns").SheetColumns): void;
