@@ -68,6 +68,48 @@ export default function GoogleSheetsSettings() {
   useEffect(() => {
     void load()
   }, [load])
+  const [authorizationMessage, setAuthorizationMessage] = useState("")
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const state = url.searchParams.get("state")
+    if (!state?.startsWith("sheets.")) return
+    const code = url.searchParams.get("code")
+    const denied = url.searchParams.has("error")
+    for (const key of [
+      "state",
+      "code",
+      "scope",
+      "error",
+      "authuser",
+      "prompt",
+      "hd",
+    ])
+      url.searchParams.delete(key)
+    window.history.replaceState(window.history.state, "", url)
+    if (!code || denied) {
+      setAuthorizationMessage(
+        "Google sign-in was cancelled. Your saved connection was kept."
+      )
+      return
+    }
+    sdk.client
+      .fetch<Settings>(settingsEndpoint, {
+        method: "POST",
+        body: { section: "oauth-finish", state, code },
+      })
+      .then(async () => {
+        await loadSettings()
+        await load()
+        setAuthorizationMessage(
+          "Google account connected and worksheet verified."
+        )
+      })
+      .catch((e) =>
+        setAuthorizationMessage(
+          e instanceof Error ? e.message : "Google sign-in failed. Try again."
+        )
+      )
+  }, [load, loadSettings])
   async function sync(direction: "push" | "pull", cancelExport?: string) {
     setBusy(direction)
     setError("")
@@ -107,6 +149,9 @@ export default function GoogleSheetsSettings() {
           </Button>
         </div>
       </div>
+      {authorizationMessage && (
+        <Text role="status">{authorizationMessage}</Text>
+      )}
       {error && (
         <Text role="alert" className="text-ui-fg-error">
           {error}

@@ -1,3 +1,4 @@
+import { defaultColumns } from "./columns"
 import { createHash } from "node:crypto"
 import type { Field, SheetRow } from "./types"
 
@@ -25,10 +26,25 @@ export function cellValue(cell?: Cell): unknown {
   return value.stringValue ?? value.numberValue ?? null
 }
 
-export function parseGrid(grid: unknown[][], headers: string[]): SheetRow[] {
+export class HeaderMismatch extends Error {}
+export function checkHeaders(
+  row: unknown[],
+  headers: string[],
+  columns = defaultColumns
+) {
+  const mismatched = headers.findIndex((header, i) => row[i] !== header)
+  if (mismatched >= 0)
+    throw new HeaderMismatch(
+      `Expected “${headers[mismatched]}” in ${columns[mismatched]}1. Check the column mapping in Sync settings.`
+    )
+}
+export function parseGrid(
+  grid: unknown[][],
+  headers: string[],
+  columns = defaultColumns
+): SheetRow[] {
   if (!grid.length) return []
-  if (!headers.every((header, i) => grid[0][i] === header))
-    throw Error("The three column headers do not match the configured layout.")
+  checkHeaders(grid[0], headers, columns)
   return grid
     .slice(1)
     .filter((row) => row.some((value) => value !== null && value !== ""))

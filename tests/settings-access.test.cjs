@@ -2,7 +2,7 @@ const assert = require("node:assert/strict")
 const { test } = require("node:test")
 const { settingsRequest } = require("../.medusa/server/src/sync/settings-http")
 const { parseAccount, runtime } = require("../.medusa/server/src/sync/settings")
-for (const action of ["read", "save", "verify"]) {
+for (const action of ["read", "save", "verify", "columns"]) {
   test(
     "the settings " +
       action +

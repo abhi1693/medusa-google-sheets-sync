@@ -1,4 +1,11 @@
 import {
+  consent,
+  oauthClient,
+  oauthEnabled,
+  type GoogleCredential,
+} from "./oauth"
+import { defaultColumns, parseColumns, type SheetColumns } from "./columns"
+import {
   createCipheriv,
   createDecipheriv,
   createPrivateKey,
@@ -30,15 +37,18 @@ export class SettingsError extends Error {
 }
 type Credentials = { client_email: string; private_key: string }
 interface Stored {
+  pendingConsent?: string | null
+  columnHeaders?: SheetColumns | null
+  columns?: SheetColumns
   spreadsheetId?: string
   sheetId?: number
   locationId?: string
   currencyCode?: string
   twoWay?: boolean
   automatic?: boolean
-  credential?: string
+  credential?: string | null
   webhook?: string
-  verifiedAt?: string
+  verifiedAt?: string | null
   tabName?: string
   generation?: string
 }
@@ -84,7 +94,13 @@ export function parseAccount(value: unknown): Credentials {
     throw new SettingsError("Choose a valid Google service-account JSON key.")
   }
 }
-export function bindingId(config: SyncSettings, generation?: string) {
+export function bindingId(
+  config: Pick<
+    SyncSettings,
+    "spreadsheetId" | "sheetId" | "currencyCode" | "locationId"
+  >,
+  generation?: string
+) {
   const key = [
     config.spreadsheetId,
     config.sheetId,
@@ -100,6 +116,8 @@ export async function runtime(scope: MedusaContainer) {
   const [record] = await service.listSheetSyncConfigurations({ id: "default" })
   const saved = (record?.data || {}) as Stored
   const config: SyncSettings = {
+    columns: saved.columns ?? defaultColumns,
+    columnHeaders: saved.columnHeaders ?? undefined,
     spreadsheetId: saved.spreadsheetId ?? "",
     sheetId: saved.sheetId ?? 0,
     locationId: saved.locationId ?? "",
@@ -108,7 +126,7 @@ export async function runtime(scope: MedusaContainer) {
     automatic: saved.automatic ?? true,
     webhookSecret: saved.webhook ? open(saved.webhook) : "",
   }
-  const credentials: Credentials | undefined = saved.credential
+  const credentials: GoogleCredential | undefined = saved.credential
     ? JSON.parse(open(saved.credential))
     : undefined
   return {
@@ -129,6 +147,29 @@ export function locked<T>(scope: MedusaContainer, work: () => Promise<T>) {
       timeout: 10,
     })
 }
+async function worksheetColumns(state: Runtime) {
+  if (!state.credentials || !state.config.spreadsheetId)
+    throw new SettingsError("Connect a worksheet to choose its columns.", 422)
+  const book = new Workbook(
+    { ...state.config, headers: ["SKU", "Price", "Quantity"] },
+    state.credentials
+  )
+  try {
+    await book.checkActive()
+    return await book.listColumns()
+  } catch (error) {
+    throw new SettingsError(
+      error instanceof WorkbookUnavailable
+        ? error.message
+        : "Could not load worksheet headers. Check the connection and try again.",
+      422
+    )
+  }
+}
+export async function listWorksheetColumns(scope: MedusaContainer) {
+  const state = await runtime(scope)
+  return { revision: state.revision, columns: await worksheetColumns(state) }
+}
 export async function readSettings(scope: MedusaContainer) {
   const { config, revision, saved, credentials, service, id } =
     await runtime(scope)
@@ -144,19 +185,27 @@ export async function readSettings(scope: MedusaContainer) {
   ])
   return {
     revision,
+    columns: config.columns,
     spreadsheetId: config.spreadsheetId,
     sheetId: config.sheetId,
     locationId: config.locationId,
     currencyCode: config.currencyCode,
     twoWay: config.twoWay,
     automatic: config.automatic,
-    serviceAccountEmail: credentials?.client_email ?? null,
+    serviceAccountEmail:
+      credentials && "client_email" in credentials
+        ? credentials.client_email
+        : null,
+    googleAccountConnected: !!credentials && "refreshToken" in credentials,
+    oauthEnabled: oauthEnabled(),
     webhookConfigured: !!config.webhookSecret,
     verifiedAt: saved.verifiedAt || null,
     tabName: saved.tabName || null,
     locations: locations.map(({ id, name }) => ({ id, name })),
     headers:
-      (enrollment?.data as unknown as SyncState | undefined)?.headers || null,
+      config.columnHeaders ??
+      (enrollment?.data as unknown as SyncState | undefined)?.headers ??
+      null,
   }
 }
 function stringField(data: Record<string, unknown>, key: string) {
@@ -164,7 +213,7 @@ function stringField(data: Record<string, unknown>, key: string) {
     throw new SettingsError("Invalid " + key + ".")
   return (data[key] as string).trim()
 }
-async function connectionInput(state: Runtime, input: Record<string, unknown>) {
+function connectionTarget(input: Record<string, unknown>) {
   const spreadsheetId = stringField(input, "spreadsheetId")
   const sheetId = input.sheetId
   if (
@@ -175,10 +224,6 @@ async function connectionInput(state: Runtime, input: Record<string, unknown>) {
     sheetId > 2147483647
   )
     throw new SettingsError("Enter a valid spreadsheet ID and numeric tab ID.")
-  const replacement =
-    input.serviceAccountJson === undefined || input.serviceAccountJson === ""
-      ? undefined
-      : parseAccount(input.serviceAccountJson)
   let webhook: string | undefined
   if (input.webhookSecret !== undefined && input.webhookSecret !== "") {
     webhook = stringField(input, "webhookSecret")
@@ -187,10 +232,23 @@ async function connectionInput(state: Runtime, input: Record<string, unknown>) {
         "Use a webhook secret between 32 and 1024 characters."
       )
   }
+  return {
+    spreadsheetId,
+    sheetId,
+    ...(webhook ? { webhook: seal(webhook) } : {}),
+  }
+}
+type Target = ReturnType<typeof connectionTarget>
+async function connectionInput(
+  state: Runtime,
+  target: Target,
+  replacement?: GoogleCredential
+) {
+  const { spreadsheetId, sheetId } = target
   const credentials = replacement || state.credentials
   if (!credentials)
     throw new SettingsError(
-      "Upload a Google service-account JSON key in Connection."
+      "Upload a Google service-account JSON key or sign in with Google in Connection."
     )
   const book = new Workbook(
     { spreadsheetId, sheetId, headers: ["SKU", "Price", "Qty"] },
@@ -203,7 +261,7 @@ async function connectionInput(state: Runtime, input: Record<string, unknown>) {
     if (error instanceof WorkbookUnavailable)
       throw new SettingsError(error.message, 422)
     throw new SettingsError(
-      "Google could not verify this tab. Check its ID, enable the Sheets API and share the workbook with the service account as Editor.",
+      "Google could not verify this tab. Check its ID, enable the Sheets API and grant the connected Google account Editor access.",
       422
     )
   }
@@ -213,7 +271,7 @@ async function connectionInput(state: Runtime, input: Record<string, unknown>) {
     tabName,
     verifiedAt: new Date().toISOString(),
     ...(replacement ? { credential: seal(JSON.stringify(replacement)) } : {}),
-    ...(webhook ? { webhook: seal(webhook) } : {}),
+    ...(target.webhook ? { webhook: target.webhook } : {}),
   }
 }
 async function syncInput(
@@ -241,37 +299,144 @@ async function syncInput(
     throw new SettingsError(
       "Select an existing stock location and Medusa currency."
     )
+  let columns: SheetColumns | undefined
+  if (input.columns !== undefined) {
+    try {
+      columns = parseColumns(input.columns)
+    } catch (error) {
+      throw new SettingsError((error as Error).message)
+    }
+  }
   return {
+    ...(columns ? { columns } : {}),
     locationId,
     currencyCode,
     twoWay: input.twoWay,
     automatic: input.automatic,
   }
 }
+interface PendingConsent {
+  actor: string
+  state: string
+  verifier: string
+  expires: number
+  target: Target
+}
+async function startConsent(
+  state: Runtime,
+  actor: string,
+  input: Record<string, unknown>
+) {
+  if (!oauthEnabled())
+    throw new SettingsError(
+      "Configure the Google OAuth web client on the server to enable sign-in.",
+      503
+    )
+  const target = connectionTarget(input)
+  const { url, state: nonce, codeVerifier } = await consent()
+  const pendingConsent = {
+    actor,
+    state: nonce,
+    verifier: codeVerifier,
+    expires: Date.now() + 600000,
+    target,
+  }
+  const record = {
+    id: "default",
+    revision: state.revision + 1,
+    data: {
+      ...state.saved,
+      pendingConsent: seal(JSON.stringify(pendingConsent)),
+    },
+  }
+  if (state.revision) await state.service.updateSheetSyncConfigurations(record)
+  else await state.service.createSheetSyncConfigurations(record)
+  return { url }
+}
+async function finishConsent(
+  state: Runtime,
+  actor: string,
+  input: Record<string, unknown>
+) {
+  const pending: PendingConsent | undefined = state.saved.pendingConsent
+    ? JSON.parse(open(state.saved.pendingConsent))
+    : undefined
+  if (
+    !pending ||
+    typeof input.state !== "string" ||
+    pending.state !== input.state ||
+    pending.expires < Date.now() ||
+    pending.actor !== actor ||
+    typeof input.code !== "string" ||
+    !input.code ||
+    input.code.length > 4096
+  )
+    throw new SettingsError(
+      "This Google sign-in expired or settings changed. Start sign-in again.",
+      409
+    )
+  let refreshToken
+  try {
+    const { tokens } = await oauthClient().getToken({
+      code: input.code,
+      codeVerifier: pending.verifier,
+    })
+    refreshToken = tokens.refresh_token
+  } catch {
+    throw new SettingsError(
+      "Google could not complete authorization. Start sign-in again.",
+      422
+    )
+  }
+  if (!refreshToken)
+    throw new SettingsError(
+      "Google did not grant offline access. Sign in again and approve access.",
+      422
+    )
+  return connectionInput(state, pending.target, { refreshToken })
+}
 export async function changeSettings(
   scope: MedusaContainer,
   body: unknown,
-  verifyOnly = false
+  verifyOnly = false,
+  actor?: string
 ) {
   if (!body || typeof body !== "object" || Array.isArray(body))
     throw new SettingsError("Invalid settings.")
   const input = body as Record<string, unknown>
   return locked(scope, async () => {
     const state = await runtime(scope)
-    if (input.revision !== state.revision)
+    const oauthFinish =
+      !verifyOnly && !!actor && input.section === "oauth-finish"
+    if (!oauthFinish && input.revision !== state.revision)
       throw new SettingsError(
         "Settings changed since you opened this form. Reload the settings and try again.",
         409
       )
+    if (!verifyOnly && actor && input.section === "oauth-start")
+      return startConsent(state, actor, input)
+    const disconnect = !verifyOnly && input.section === "disconnect"
     if (
       input.section !== "connection" &&
+      !oauthFinish &&
+      !disconnect &&
       (verifyOnly || input.section !== "sync")
     )
       throw new SettingsError("Unknown settings section.")
-    const edits =
-      input.section === "connection"
-        ? await connectionInput(state, input)
-        : await syncInput(scope, input)
+    const edits: Partial<Stored> = oauthFinish
+      ? await finishConsent(state, actor!, input)
+      : disconnect
+        ? {}
+        : input.section === "connection"
+          ? await connectionInput(
+              state,
+              connectionTarget(input),
+              input.serviceAccountJson === undefined ||
+                input.serviceAccountJson === ""
+                ? undefined
+                : parseAccount(input.serviceAccountJson)
+            )
+          : await syncInput(scope, input)
     if (verifyOnly)
       return {
         verified: true,
@@ -279,7 +444,16 @@ export async function changeSettings(
         verifiedAt: "verifiedAt" in edits ? edits.verifiedAt : null,
       }
     const saved: Stored = { ...state.saved, ...edits }
-    if (bindingId({ ...state.config, ...edits }) !== bindingId(state.config)) {
+    saved.pendingConsent = null
+    if (disconnect) {
+      saved.credential = null
+      saved.verifiedAt = null
+    }
+    const destinationChanged =
+      bindingId({ ...state.config, ...edits }) !== bindingId(state.config)
+    const mappingChanged = "columns" in edits && !!edits.columns
+    if (destinationChanged) saved.columnHeaders = null
+    if (destinationChanged || mappingChanged) {
       const [row] = await state.service.listSheetSyncStates({ id: state.id })
       const previous = row?.data as unknown as SyncState | undefined
       const [receipt] = await state.service.listSheetSyncEdits(
@@ -296,7 +470,35 @@ export async function changeSettings(
           "Finish the pending sync before changing its destination.",
           409
         )
-      saved.generation = randomUUID()
+      if (mappingChanged && edits.columns) {
+        const available = await worksheetColumns(state)
+        const selected = edits.columns.map((letter) =>
+          available.find((column) => column.letter === letter)
+        )
+        if (selected.some((column) => !column))
+          throw new SettingsError(
+            "A selected column is missing. Refresh the worksheet columns.",
+            422
+          )
+        const headers = selected.map((column) => column!.header)
+        if (
+          !Array.isArray(input.selectedHeaders) ||
+          JSON.stringify(headers) !== JSON.stringify(input.selectedHeaders)
+        )
+          throw new SettingsError(
+            "The worksheet headers changed. Refresh the columns and review your selections.",
+            409
+          )
+        if (headers.every((header) => header === "")) {
+          if (!destinationChanged && previous?.baseline)
+            throw new SettingsError(
+              "Restore the headers in row 1 before remapping an enrolled worksheet.",
+              422
+            )
+          saved.columnHeaders = null
+        } else saved.columnHeaders = [headers[0], headers[1], headers[2]]
+      }
+      if (destinationChanged) saved.generation = randomUUID()
     }
     const record = {
       id: "default",

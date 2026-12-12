@@ -38,7 +38,7 @@ exports.default = async function verify({ container }) {
               properties: {
                 sheetId: tab,
                 title: titles.get(tab),
-                gridProperties: { rowCount: 100 },
+                gridProperties: { rowCount: 100, columnCount: 26 },
               },
               data: [{ rowData: sheets.get(tab) }],
             },
@@ -49,6 +49,9 @@ exports.default = async function verify({ container }) {
     if (req.url.endsWith(":batchUpdate")) {
       beforeBatch(req.data.requests)
       for (const r of req.data.requests) {
+        assert.ok(!r.autoResizeDimensions && !r.updateDimensionProperties)
+        if (r.updateCells)
+          assert.equal(r.updateCells.fields, "userEnteredValue")
         if (r.addSheet) {
           const props = r.addSheet.properties
           if (sheets.has(props.sheetId)) throw Error("Sheet ID already exists")
@@ -67,9 +70,15 @@ exports.default = async function verify({ container }) {
                 a.startColumnIndex,
                 a.endColumnIndex
               ) || []
-            dest[(b.startRowIndex ?? 0) + i] = {
-              values: structuredClone(values),
-            }
+            const row = (dest[(b.startRowIndex ?? 0) + i] ??= { values: [] })
+            for (
+              let col = 0;
+              col < a.endColumnIndex - a.startColumnIndex;
+              col++
+            )
+              row.values[b.startColumnIndex + col] = structuredClone(
+                values[col]
+              )
           }
         }
         if (r.findReplace && r.findReplace.matchCase) {
@@ -120,10 +129,14 @@ exports.default = async function verify({ container }) {
             structuredClone(sheets.get(0))
           )
         if (r.updateCells?.start) {
-          const { rowIndex, columnIndex } = r.updateCells.start
-          sheets.get(0)[rowIndex].values[columnIndex] = structuredClone(
-            r.updateCells.rows[0].values[0]
-          )
+          const { sheetId, rowIndex, columnIndex } = r.updateCells.start
+          for (const [offset, update] of r.updateCells.rows.entries()) {
+            const row = (sheets.get(sheetId)[rowIndex + offset] ??= {
+              values: [],
+            })
+            for (const [col, cell] of update.values.entries())
+              row.values[columnIndex + col] = structuredClone(cell)
+          }
         } else if (r.updateCells) {
           const id = r.updateCells.range.sheetId
           if (r.updateCells.rows)
@@ -261,6 +274,12 @@ exports.default = async function verify({ container }) {
     { ...pair, location_id: second.id, stocked_quantity: 7 },
   ])
   await inventory.createReservationItems({ ...pair, quantity: 3 })
+  const { listWorksheetColumns } = require(
+    path.join(root, ".medusa/server/src/sync/settings")
+  )
+  const blankOptions = await listWorksheetColumns(container)
+  assert.equal(blankOptions.columns.length, 26)
+  assert.deepEqual(blankOptions.columns[25], { letter: "Z", header: "" })
   await synchronize(container, "push")
   assert.equal((await status(container)).rows, 1)
   assert.equal(
@@ -269,7 +288,9 @@ exports.default = async function verify({ container }) {
   )
   const row = () => sheets.get(0)[1].values
   assert.deepEqual(
-    row().map((cell) => cell.userEnteredValue),
+    row()
+      .slice(0, 3)
+      .map((cell) => cell.userEnteredValue),
     [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 10 }]
   )
   // Run consecutive manual imports with no intervening reconciliation.
@@ -414,7 +435,7 @@ exports.default = async function verify({ container }) {
   await synchronize(container, "reconcile")
   assert.deepEqual(
     row()
-      .slice(1)
+      .slice(1, 3)
       .map((c) => c.userEnteredValue.numberValue),
     [148, 17]
   )
@@ -662,6 +683,163 @@ exports.default = async function verify({ container }) {
   assert.equal(row()[1].userEnteredValue.numberValue, 3.456)
   console.log(
     "PASS confirmed export cancellation preserved edits, fenced the delayed batch and allowed a fresh export."
+  )
+  const textCell = (stringValue) => ({ userEnteredValue: { stringValue } })
+  const current = sheets.get(0)
+  const reordered = [current[0], ...current.slice(1).reverse()]
+  sheets.set(
+    0,
+    reordered.map(({ values: [sku, price, qty] }, i) => ({
+      values: [
+        textCell(i ? String(i) : "Sr No"),
+        sku,
+        textCell(
+          i
+            ? "Notes for " + sku.userEnteredValue.stringValue
+            : "Part Discripition"
+        ),
+        price,
+        qty,
+      ],
+    }))
+  )
+  sheets.get(0)[0].values[3] = textCell("Client rate")
+  assert.deepEqual(
+    (await listWorksheetColumns(container)).columns.map((c) => c.header),
+    ["Sr No", "SKU", "Part Discripition", "Client rate", "Warehouse (Qty)"]
+  )
+  const mapped = {
+    ...behavior,
+    revision: 7,
+    currencyCode: "kwd",
+    automatic: true,
+    twoWay: true,
+    columns: ["B", "D", "E"],
+    selectedHeaders: ["SKU", "Client rate", "Warehouse (Qty)"],
+  }
+  const previousId = (await runtime(container)).id
+  await assert.rejects(synchronize(container, "pull"), /Expected.*A1/)
+  await assert.rejects(
+    changeSettings(container, { ...mapped, columns: ["B", "D", "B"] }),
+    /different column/
+  )
+  await assert.rejects(
+    changeSettings(container, { ...mapped, columns: ["B", "C", "E"] }),
+    /headers changed/
+  )
+  await changeSettings(container, mapped)
+  assert.equal((await runtime(container)).id, previousId)
+  assert.deepEqual((await readSettings(container)).columns, mapped.columns)
+  const mappedRow = () =>
+    sheets
+      .get(0)
+      .find((r) => r.values[1]?.userEnteredValue?.stringValue === "001").values
+  mappedRow()[3] = { userEnteredValue: { numberValue: 4.123 } }
+  mappedRow()[4] = { userEnteredValue: { numberValue: 21 } }
+  await synchronize(container, "reconcile")
+  const [edited] = await catalog(
+    container,
+    { ...options, currencyCode: "kwd" },
+    "001"
+  )
+  assert.deepEqual([edited.price, edited.qty], [4.123, 21])
+  assert.equal(
+    mappedRow()[5].userEnteredValue.stringValue,
+    "Price synced. Quantity synced"
+  )
+  mappedRow()[3] = { userEnteredValue: { numberValue: 4.321 } }
+  mappedRow()[4] = { userEnteredValue: { numberValue: 1 } }
+  await synchronize(container, "pull")
+  assert.match(
+    mappedRow()[5].userEnteredValue.stringValue,
+    /Price synced.*Quantity failed.*reservations/
+  )
+  mappedRow()[4] = { userEnteredValue: { numberValue: 21 } }
+  await synchronize(container, "pull")
+  assert.equal(
+    mappedRow()[5].userEnteredValue.stringValue,
+    "Price synced. Quantity synced"
+  )
+  await inventory.adjustInventory(item.id, warehouse.id, 2)
+  await synchronize(container, "reconcile")
+  assert.equal(mappedRow()[4].userEnteredValue.numberValue, 23)
+  const layout = () =>
+    sheets.get(0).map((r) => [0, 1, 2].map((i) => r.values[i]))
+  const before = structuredClone(layout())
+  await synchronize(container, "push")
+  assert.deepEqual(layout(), before)
+  process.env.SHEETS_OAUTH_CLIENT_ID = "fixture-client"
+  process.env.SHEETS_OAUTH_CLIENT_SECRET = "fixture-secret"
+  process.env.SHEETS_OAUTH_REDIRECT_URI =
+    "http://localhost:9074/app/settings/google-sheets-sync"
+  const oauthInput = {
+    ...connection,
+    section: "oauth-start",
+    revision: (await readSettings(container)).revision,
+  }
+  const { url } = await changeSettings(container, oauthInput, false, "staff1")
+  const params = new URL(url).searchParams
+  assert.equal(params.get("code_challenge_method"), "S256")
+  assert.equal(params.get("access_type"), "offline")
+  const finish = {
+    section: "oauth-finish",
+    state: params.get("state"),
+    code: "fixture-code",
+  }
+  await assert.rejects(
+    changeSettings(container, finish, false, "staff2"),
+    /expired/
+  )
+  await assert.rejects(
+    changeSettings(container, { ...finish, state: "wrong" }, false, "staff1"),
+    /expired/
+  )
+  const { OAuth2Client } = require("google-auth-library")
+  const originalToken = OAuth2Client.prototype.getToken
+  const originalRequest = OAuth2Client.prototype.request
+  try {
+    OAuth2Client.prototype.getToken = async ({ code, codeVerifier }) => {
+      assert.equal(code, finish.code)
+      assert.equal(
+        require("node:crypto")
+          .createHash("sha256")
+          .update(codeVerifier)
+          .digest("base64url"),
+        params.get("code_challenge")
+      )
+      return { tokens: { refresh_token: "test-refresh-private" } }
+    }
+    OAuth2Client.prototype.request = GoogleAuth.prototype.request
+    await changeSettings(container, finish, false, "staff1")
+    await assert.rejects(
+      changeSettings(container, finish, false, "staff1"),
+      /expired/
+    )
+    const display = await readSettings(container)
+    assert.equal(display.googleAccountConnected, true)
+    assert.equal(display.serviceAccountEmail, null)
+    assert.ok(!JSON.stringify(display).includes("test-refresh-private"))
+    assert.ok(
+      !JSON.stringify(await service.listSheetSyncConfigurations({})).includes(
+        "test-refresh-private"
+      )
+    )
+    await synchronize(container, "pull")
+    await changeSettings(container, {
+      section: "disconnect",
+      revision: display.revision,
+    })
+    assert.equal((await runtime(container)).credentials, undefined)
+    assert.equal((await status(container)).initialized, true)
+  } finally {
+    OAuth2Client.prototype.getToken = originalToken
+    OAuth2Client.prototype.request = originalRequest
+  }
+  console.log(
+    "PASS offline Google consent with PKCE, actor/state binding, single-use callback, encrypted replacement and disconnect"
+  )
+  console.log(
+    "PASS B/D/E mapping retains enrollment, rejects wrong headers, imports both fields and preserves merchant cells and row order on export."
   )
   console.log(
     "PASS persisted and verified settings, encrypted credentials, stale revision, live mode and location changes."
