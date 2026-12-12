@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.4
+
+Run one workflow per incremental sync, create missing base prices, retry interrupted edits safely and report stock mapping errors. [Release and upgrade notes](docs/releases/0.0.4.md)
+
 ## 0.0.3
 
 Map worksheet columns in Admin, write per-row sync results, and import comma-grouped prices and quantities. Staff can connect with Google sign-in and remove a saved service-account key. [Release and upgrade notes](docs/releases/0.0.3.md)

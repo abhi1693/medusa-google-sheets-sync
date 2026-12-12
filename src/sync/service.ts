@@ -1,3 +1,4 @@
+import { runChanges } from "../workflows/sync-changes"
 import { HeaderMismatch } from "./grid"
 import type {
   IStockLocationService,
@@ -150,6 +151,7 @@ export async function synchronize(
           }
         },
         catalog: () => catalog(scope, config),
+        batch: runChanges.bind(null, scope),
         apply: applyValue.bind(null, scope, resolved),
         checkpoint: journal.checkpoint,
         save,

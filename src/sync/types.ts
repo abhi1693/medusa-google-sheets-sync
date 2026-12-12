@@ -34,6 +34,7 @@ export interface CatalogRow {
   priceSetId: string
   priceId: string
   itemId: string
+  stockProblem?: string
   stockVersion?: string
   levelId: string
   price: number | null
@@ -41,13 +42,25 @@ export interface CatalogRow {
 }
 export type SheetRow = { sku: string; price: unknown; qty: unknown }
 export type Issue = {
+  retryAt?: number
+  attempts?: number
+  observedSince?: string | null
+  creatingPrice?: boolean
   sku: string
   field?: Field
   message: string
   value?: number
 }
-export type Intent = { sku: string; field: Field; value: number }
+export type Intent = {
+  sku: string
+  field: Field
+  value: number
+  attempts?: number
+  observedSince?: string | null
+  creatingPrice?: boolean
+}
 export type Receipt = Intent & {
+  priceId?: string
   stockVersion?: string
   issue?: Issue
   applied?: boolean
@@ -110,4 +123,12 @@ export function initialState(): SyncState {
     recent: [],
     backup: null,
   }
+}
+
+export type SyncChange =
+  | { sku: string; field: Field; value: number; target: "store" | "sheet" }
+  | { sku: string; target: "append" }
+export type SyncResult = {
+  applied: number
+  failed: { sku: string; field: Field; message: string }[]
 }

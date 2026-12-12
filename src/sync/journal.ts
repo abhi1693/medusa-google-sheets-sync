@@ -27,6 +27,7 @@ export async function openJournal(
       const row = rows.get(sku)
       if (row) {
         row[field] = value
+        if (receipt.priceId) row.priceId = receipt.priceId
         if (receipt.stockVersion) row.stockVersion = receipt.stockVersion
       }
       if (
@@ -45,7 +46,15 @@ export async function openJournal(
           },
           ...state.recent,
         ].slice(0, 100)
-    } else state.intent = { sku, field, value }
+    } else
+      state.intent = {
+        sku,
+        field,
+        value,
+        attempts: receipt.attempts,
+        observedSince: receipt.observedSince,
+        ...(receipt.creatingPrice ? { creatingPrice: true } : {}),
+      }
   }
   return {
     async checkpoint(receipt: Receipt) {

@@ -47,7 +47,12 @@ export function rowReports(
       ]
     })
     return [
-      { values, message: details.join(". ") || "No price or quantity entered" },
+      {
+        values,
+        message:
+          details.join(". ").replaceAll(".. ", ". ") ||
+          "No price or quantity entered",
+      },
     ]
   })
 }

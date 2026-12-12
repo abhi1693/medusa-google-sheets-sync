@@ -293,6 +293,14 @@ exports.default = async function verify({ container }) {
       .map((cell) => cell.userEnteredValue),
     [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 10 }]
   )
+  const executions = () =>
+    container
+      .resolve(Modules.WORKFLOW_ENGINE)
+      .listWorkflowExecutions(
+        { workflow_id: "google-sheets-sync-changes" },
+        { take: null }
+      )
+  const initialRuns = (await executions()).length
   // Run consecutive manual imports with no intervening reconciliation.
   for (const value of [11, 12, 10]) {
     row()[2] = { userEnteredValue: { numberValue: value } }
@@ -310,6 +318,12 @@ exports.default = async function verify({ container }) {
       })
     )
   }
+  assert.equal((await executions()).length, initialRuns + 3)
+  await synchronize(container, "pull")
+  assert.equal((await executions()).length, initialRuns + 3)
+  console.log(
+    "PASS stored workflow per changed batch and none on unchanged sync."
+  )
   const [prior] = await catalog(container, options)
   const pricing = container.resolve(Modules.PRICING)
   const priceInput = (amount) => ({
@@ -329,7 +343,7 @@ exports.default = async function verify({ container }) {
   try {
     await assert.rejects(
       applyValue(container, options, prior, prior, "price", 120, null),
-      /changed during this edit/
+      (error) => error.code === "40001"
     )
   } finally {
     pricing.listPrices = listPrices
@@ -353,7 +367,7 @@ exports.default = async function verify({ container }) {
   try {
     await assert.rejects(
       applyValue(container, options, prior, prior, "qty", 13, null),
-      /changed during this edit/
+      (error) => error.code === "40001"
     )
   } finally {
     inventory.retrieveInventoryLevelByItemAndLocation = getLevel
@@ -524,6 +538,25 @@ exports.default = async function verify({ container }) {
     ),
     /moved/
   )
+  const oldRuns = new Set((await executions()).map((run) => run.id))
+  for (const entry of publications)
+    entry.values[1].userEnteredValue.numberValue += 1
+  await synchronize(container, "pull")
+  const multi = (await executions()).filter((run) => !oldRuns.has(run.id))
+  assert.equal(multi.length, 1)
+  assert.deepEqual(
+    multi[0].context.data.payload.changes.sort((a, b) =>
+      a.sku.localeCompare(b.sku)
+    ),
+    [
+      { sku: "002", field: "price", value: 58, target: "store" },
+      { sku: "003", field: "price", value: 43, target: "store" },
+    ]
+  )
+  assert.ok(!JSON.stringify(multi).includes("PRIVATE KEY"))
+  assert.equal((await catalog(container, options, "002"))[0].price, 58)
+  assert.equal((await catalog(container, options, "003"))[0].price, 43)
+  console.log("PASS one stored workflow includes only the two changed SKUs.")
   // Lose the aggregate save after the native writes and their receipts commit.
   // A newer native price edit must survive replay of the interrupted import.
   row()[2] = { userEnteredValue: { numberValue: 17 } }
@@ -625,10 +658,6 @@ exports.default = async function verify({ container }) {
       decimal_digits: 3,
       rounding: 0,
     })
-  await pricing.addPrices({
-    priceSetId: prior.priceSetId,
-    prices: [{ currency_code: "kwd", amount: 1.111 }],
-  })
   await changeSettings(container, {
     ...behavior,
     revision: 6,
@@ -638,6 +667,15 @@ exports.default = async function verify({ container }) {
   })
   sheets.set(0, [])
   await synchronize(container, "push")
+  row()[1] = { userEnteredValue: { stringValue: "45,477" } }
+  await synchronize(container, "reconcile")
+  const [createdPrice] = await catalog(
+    container,
+    { ...options, currencyCode: "kwd" },
+    "001"
+  )
+  assert.equal(createdPrice.price, 45477)
+  assert.ok(createdPrice.priceId)
   row()[1] = { userEnteredValue: { numberValue: 1.234 } }
   await synchronize(container, "pull")
   const [kwd] = await catalog(
@@ -646,6 +684,19 @@ exports.default = async function verify({ container }) {
     "001"
   )
   assert.equal(kwd.price, 1.234)
+  assert.equal(kwd.priceId, createdPrice.priceId)
+  const siblings = await pricing.listPrices({ price_set_id: [kwd.priceSetId] })
+  assert.deepEqual(
+    siblings.map((p) => [p.currency_code, Number(p.amount)]).sort(),
+    [
+      ["inr", 163],
+      ["kwd", 1.234],
+      ["usd", 20],
+    ]
+  )
+  console.log(
+    "PASS created a missing base price, updated the same ID, and preserved sibling prices."
+  )
   await pricing.addPrices({
     priceSetId: kwd.priceSetId,
     prices: [{ id: kwd.priceId, currency_code: "kwd", amount: 2.345 }],

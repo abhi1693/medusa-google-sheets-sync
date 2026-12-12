@@ -45,6 +45,20 @@ interface Variant {
   }[]
 }
 
+function isBasePrice(price: {
+  price_list_id?: string | null
+  rules_count?: number | null
+  min_quantity?: unknown
+  max_quantity?: unknown
+}) {
+  return (
+    !price.price_list_id &&
+    Number(price.rules_count) === 0 &&
+    price.min_quantity == null &&
+    price.max_quantity == null
+  )
+}
+
 export async function catalog(
   container: MedusaContainer,
   options: SyncSettings,
@@ -106,27 +120,36 @@ export async function catalog(
   for (const v of variants) {
     if (!v.sku) continue
     const prices = (v.price_set?.prices || []).filter(
-      (p) =>
-        p.currency_code === options.currencyCode &&
-        !p.price_list_id &&
-        Number(p.rules_count) === 0 &&
-        p.min_quantity == null &&
-        p.max_quantity == null
+      (p) => p.currency_code === options.currencyCode && isBasePrice(p)
     )
     const price = prices.length === 1 ? prices[0] : undefined
     const link =
       v.inventory_items?.length === 1 ? v.inventory_items[0] : undefined
-    const level =
-      v.manage_inventory &&
-      link &&
-      Number(link.required_quantity) === 1 &&
-      itemUsage.get(link.inventory_item_id) === 1
-        ? link.inventory?.location_levels.find(
-            (l) => l.location_id === options.locationId
-          )
-        : undefined
+    const levels =
+      link?.inventory?.location_levels?.filter(
+        (l) => l.location_id === options.locationId
+      ) ?? []
+    const usage = link && itemUsage.get(link.inventory_item_id)
+    let stockProblem: string | undefined
+    if (!v.manage_inventory)
+      stockProblem = "Inventory tracking is disabled for this variant."
+    else if (!v.inventory_items?.length)
+      stockProblem = "No inventory item is linked to this variant."
+    else if (!link)
+      stockProblem = "Multiple inventory items are linked to this variant."
+    else if (Number(link.required_quantity) !== 1)
+      stockProblem = "Stock sync requires one unit per variant."
+    else if (!usage) stockProblem = "Could not verify the inventory item link."
+    else if (usage > 1)
+      stockProblem = "This inventory item is shared by multiple variants."
+    else if (!levels.length)
+      stockProblem = "No stock level exists at the configured location."
+    else if (levels.length > 1)
+      stockProblem = "Multiple stock levels exist at the configured location."
+    const level = stockProblem ? undefined : levels[0]
     rows.push({
       sku: v.sku,
+      ...(stockProblem ? { stockProblem } : {}),
       variantId: v.id,
       published: v.product?.status === "published",
       priceId: price?.id || "",
@@ -147,6 +170,18 @@ export async function catalog(
   return rows.sort((a, b) => a.sku.localeCompare(b.sku))
 }
 
+export function stockMappingProblem(before: CatalogRow, current: CatalogRow) {
+  if (current.stockProblem) return current.stockProblem
+  if (!current.itemId || !current.levelId)
+    return "Could not verify the inventory item and stock level at the configured location."
+  if (!before.itemId || !before.levelId)
+    return "Medusa has a stock level, but the plugin has no saved inventory mapping. Review the sync settings."
+  if (before.itemId !== current.itemId)
+    return "The linked inventory item has changed since the last sync."
+  if (before.levelId !== current.levelId)
+    return "The stock level at the configured location has changed since the last sync."
+}
+
 export class Conflict extends Error {}
 
 export async function applyValue(
@@ -159,6 +194,8 @@ export async function applyValue(
   observedSince: string | null
 ) {
   const owner = field === "price" ? Modules.PRICING : Modules.INVENTORY
+  const creating =
+    field === "price" && current.price === null && !current.priceId
   async function checkMapping() {
     const [fresh] = await catalog(container, config, baseline.sku)
     if (
@@ -167,20 +204,17 @@ export async function applyValue(
       current.variantId !== fresh.variantId
     )
       throw new Conflict("SKU removed or reassigned to another variant.")
-    const sameMapping =
-      field === "price"
-        ? fresh.priceId &&
-          fresh.priceId === baseline.priceId &&
-          fresh.priceSetId === baseline.priceSetId
-        : fresh.levelId &&
-          fresh.levelId === baseline.levelId &&
-          fresh.itemId === baseline.itemId
-    if (!sameMapping)
-      throw new Conflict(
-        field === "price"
-          ? "Base price mapping is missing or changed."
-          : "Stock must map to one unshared item at the configured location."
-      )
+    if (field === "qty") {
+      const problem = stockMappingProblem(baseline, fresh)
+      if (problem) throw new Conflict(problem)
+    } else if (
+      !fresh.priceSetId ||
+      fresh.priceSetId !== baseline.priceSetId ||
+      (creating
+        ? !!fresh.priceId
+        : !fresh.priceId || fresh.priceId !== baseline.priceId)
+    )
+      throw new Conflict("Base price mapping is missing or changed.")
   }
   if (
     !validNumber(field, value, config.currencyDigits) &&
@@ -188,98 +222,105 @@ export async function applyValue(
   )
     throw new Conflict("Invalid value.")
   async function write() {
-    try {
-      return await nativeTransaction(container, owner, async (ctx) => {
-        await checkMapping()
-        if (field === "price") {
-          const pricing = container.resolve<IPricingModuleService>(
-            Modules.PRICING
-          )
-          const [price] = await pricing.listPrices(
-            { id: [baseline.priceId], price_set_id: [baseline.priceSetId] },
-            {},
-            ctx
-          )
-          if (!price) throw new Conflict("Base price mapping changed.")
-          if (Number(price.amount) === value) return
-          if (Number(price.amount) !== baseline.price || value === 0)
-            throw new Conflict(
-              "The store price changed. Review the current price."
+    return nativeTransaction(container, owner, async (ctx) => {
+      await checkMapping()
+      if (field === "price") {
+        const pricing = container.resolve<IPricingModuleService>(
+          Modules.PRICING
+        )
+        const basePrices = async () =>
+          (
+            await pricing.listPrices(
+              {
+                price_set_id: [baseline.priceSetId],
+                currency_code: [config.currencyCode],
+              },
+              { take: null },
+              ctx
             )
-          await pricing.addPrices(
-            {
-              priceSetId: baseline.priceSetId,
-              prices: [
-                {
-                  id: baseline.priceId,
-                  currency_code: config.currencyCode,
-                  amount: value,
-                },
-              ],
-            },
-            ctx
-          )
-          await ctx.transactionManager!.flush()
-          await checkMapping()
-          return
-        }
-        const inventory = container.resolve<IInventoryService>(
-          Modules.INVENTORY
-        )
-        const level = await inventory.retrieveInventoryLevelByItemAndLocation(
-          baseline.itemId,
-          config.locationId,
-          ctx
-        )
-        if (level.id !== baseline.levelId)
-          throw new Conflict("Stock location mapping changed.")
-        if (value < Number(level.reserved_quantity))
-          throw new Conflict("The total is below current reservations.")
-        const version = new Date(level.updated_at).toISOString()
-        if (Number(level.stocked_quantity) === value) return version
-        const moved = baseline.stockVersion
-          ? version !== baseline.stockVersion
-          : !observedSince || Date.parse(version) >= Date.parse(observedSince)
-        if (Number(level.stocked_quantity) !== baseline.qty || moved)
+          ).filter(isBasePrice)
+        const prices = await basePrices()
+        if (prices.length > 1)
+          throw new Conflict("Multiple base prices exist for this currency.")
+        const [price] = prices
+        if (creating ? !!price : !price || price.id !== baseline.priceId)
+          throw new Conflict("Base price mapping changed.")
+        if (price && Number(price.amount) === value) return price.id
+        if ((price && Number(price.amount) !== baseline.price) || value === 0)
           throw new Conflict(
-            "Inventory moved while this sheet edit was being detected. Review the count."
+            "The store price changed. Review the current price."
           )
-        await inventory.updateInventoryLevels(
+        await pricing.addPrices(
           {
-            inventory_item_id: baseline.itemId,
-            location_id: config.locationId,
-            stocked_quantity: value,
+            priceSetId: baseline.priceSetId,
+            prices: [
+              {
+                ...(creating ? {} : { id: baseline.priceId }),
+                currency_code: config.currencyCode,
+                amount: value,
+              },
+            ],
           },
           ctx
         )
-        // The module can serialize its DTO before MikroORM flushes onUpdate
-        // timestamps. A fresh read inside the same transaction acknowledges
-        // exactly the version written by this import.
         await ctx.transactionManager!.flush()
-        const [updated] = await inventory.listInventoryLevels(
-          { id: level.id },
-          { options: { refresh: true } },
-          ctx
-        )
         await checkMapping()
-        await container
-          .resolve<IEventBusModuleService>(Modules.EVENT_BUS)
-          .emit({
-            name: InventoryLevelWorkflowEvents.UPDATED,
-            data: { id: level.id },
-            metadata: { eventGroupId: ctx.eventGroupId },
-          })
-        return new Date(updated.updated_at).toISOString()
-      })
-    } catch (error) {
-      if (["40001", "40P01"].includes((error as { code?: string }).code || ""))
+        if (!creating) return baseline.priceId
+        const created = await basePrices()
+        if (created.length !== 1 || Number(created[0].amount) !== value)
+          throw new Conflict("Could not verify the new base price.")
+        return created[0].id
+      }
+      const inventory = container.resolve<IInventoryService>(Modules.INVENTORY)
+      const level = await inventory.retrieveInventoryLevelByItemAndLocation(
+        baseline.itemId,
+        config.locationId,
+        ctx
+      )
+      if (level.id !== baseline.levelId)
+        throw new Conflict("Stock location mapping changed.")
+      if (value < Number(level.reserved_quantity))
+        throw new Conflict("The total is below current reservations.")
+      const version = new Date(level.updated_at).toISOString()
+      if (Number(level.stocked_quantity) === value) return version
+      const moved = baseline.stockVersion
+        ? version !== baseline.stockVersion
+        : !observedSince || Date.parse(version) >= Date.parse(observedSince)
+      if (Number(level.stocked_quantity) !== baseline.qty || moved)
         throw new Conflict(
-          "The store changed during this edit. Review the current value."
+          "Inventory moved while this sheet edit was being detected. Review the count."
         )
-      throw error
-    }
+      await inventory.updateInventoryLevels(
+        {
+          inventory_item_id: baseline.itemId,
+          location_id: config.locationId,
+          stocked_quantity: value,
+        },
+        ctx
+      )
+      // The module can serialize its DTO before MikroORM flushes onUpdate
+      // timestamps. A fresh read inside the same transaction acknowledges
+      // exactly the version written by this import.
+      await ctx.transactionManager!.flush()
+      const [updated] = await inventory.listInventoryLevels(
+        { id: level.id },
+        { options: { refresh: true } },
+        ctx
+      )
+      await checkMapping()
+      await container.resolve<IEventBusModuleService>(Modules.EVENT_BUS).emit({
+        name: InventoryLevelWorkflowEvents.UPDATED,
+        data: { id: level.id },
+        metadata: { eventGroupId: ctx.eventGroupId },
+      })
+      return new Date(updated.updated_at).toISOString()
+    })
   }
-  if (field === "price") return write()
+  if (field === "price") {
+    const priceId = await write()
+    current.priceId = priceId
+    return
+  }
   return container
     .resolve<ILockingModule>(Modules.LOCKING)
     .execute([baseline.itemId], write)

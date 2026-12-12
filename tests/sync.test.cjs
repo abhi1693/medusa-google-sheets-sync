@@ -135,9 +135,12 @@ test("a worker crash after a native write cannot replay a fulfilled stock count"
   f.grid()[1][2] = 15
   f.ops.apply = async () => {
     f.native.qty = 15
-    throw new Error("lost acknowledgement")
+  }
+  f.ops.checkpoint = async (receipt) => {
+    if (receipt.applied) throw Error("lost acknowledgement")
   }
   await assert.rejects(f.pull(), /acknowledgement/)
+  f.ops.checkpoint = async () => {}
   f.native.qty = 13
   f.ops.apply = async () => assert.fail("must not replay")
   await f.pull()
@@ -487,4 +490,248 @@ test("catalog notifications coalesce by delivery window and recover from an enqu
   await queueCatalogReconciliation(scope)
   assert.equal(jobs.length, 2)
   assert.notEqual(jobs[0].options.jobId, jobs[1].options.jobId)
+})
+
+test("retry legacy missing price failures once and retain the created ID", async () => {
+  for (const message of [
+    "Base price mapping is missing or changed.",
+    "Interrupted store write. Verify the native value before submitting a new edit.",
+  ]) {
+    const f = fixture()
+    f.native.price = null
+    f.native.priceId = ""
+    await f.push()
+    f.grid()[1][1] = 7250
+    f.state.issues = [{ sku: "001", field: "price", value: 7250, message }]
+    const apply = f.ops.apply
+    f.ops.apply = async (b, c, ...args) => {
+      c.priceId = f.native.priceId = "new"
+      await apply(b, c, ...args)
+    }
+    await f.pull()
+    await f.pull()
+    assert.deepEqual(f.writes, [["price", 7250]])
+    assert.equal(f.state.baseline[0].priceId, "new")
+    assert.deepEqual(f.state.issues, [])
+  }
+})
+test("interrupted creation accepts a matching committed price or holds a failed creation", async () => {
+  for (const committed of [true, false]) {
+    const f = fixture()
+    f.native.price = null
+    f.native.priceId = ""
+    await f.push()
+    f.grid()[1][1] = 7250
+    let attempts = 0
+    f.ops.apply = async () => {
+      attempts++
+      if (committed) {
+        f.native.price = 7250
+        f.native.priceId = "new"
+      }
+      throw Object.assign(Error("interrupted"), { code: "ETIMEDOUT" })
+    }
+    await f.pull()
+    await f.pull()
+    await f.pull()
+    assert.equal(attempts, 1)
+    if (committed) {
+      assert.deepEqual(f.state.issues, [])
+      assert.equal(f.state.baseline[0].priceId, "new")
+    } else assert.match(f.state.issues[0].message, /timed out/)
+  }
+})
+test("one workflow contains only changed fields across one or many SKUs", async () => {
+  const f = fixture(),
+    runs = []
+  const products = ["001", "002", "003"].map((sku) => ({
+    ...f.native,
+    sku,
+    variantId: sku,
+  }))
+  f.ops.catalog = async () => structuredClone(products)
+  f.ops.apply = async (b, c, field, value) => {
+    products.find((p) => p.sku === b.sku)[field] = value
+  }
+  f.ops.batch = async (changes, execute) => {
+    runs.push(changes)
+    await execute()
+  }
+  await f.push()
+  await f.pull()
+  f.grid()[1][1] = 101
+  f.grid()[1][2] = 0
+  f.grid()[3][1] = 150
+  await f.pull()
+  await f.pull()
+  f.grid()[2][2] = 22
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(runs, [
+    [
+      { sku: "001", field: "price", value: 101, target: "store" },
+      { sku: "001", field: "qty", value: 0, target: "store" },
+      { sku: "003", field: "price", value: 150, target: "store" },
+    ],
+    [{ sku: "002", field: "qty", value: 22, target: "store" }],
+  ])
+})
+test("saved mapping missing or changed is reported without repair or stock writes", async () => {
+  for (const id of ["", "old"]) {
+    const f = fixture()
+    await f.push()
+    const prior = f.state.baseline[0]
+    prior.levelId = id
+    prior.itemId = id
+    prior.qty = null
+    f.state.issues = [
+      {
+        sku: "001",
+        field: "qty",
+        value: 100,
+        message:
+          "Stock must map to one unshared item at the configured location.",
+      },
+    ]
+    f.grid()[1] = ["001", 7250, 100]
+    let reports
+    f.ops.report = async (rows) => {
+      reports = rows
+    }
+    await f.pull()
+    await f.pull()
+    assert.deepEqual(f.writes, [["price", 7250]])
+    assert.equal(prior.levelId, id)
+    assert.equal(prior.itemId, id)
+    assert.match(
+      reports[0].message,
+      id ? /inventory item has changed/ : /no saved inventory mapping/
+    )
+    assert.equal(f.state.issues.length, 1)
+  }
+})
+test("transient failure retries after increasing delays, without repeating quantity", async () => {
+  const f = fixture()
+  await f.push()
+  const apply = f.ops.apply
+  let attempts = 0
+  f.ops.apply = async (b, c, field, ...args) => {
+    if (field === "price") {
+      attempts++
+      throw Object.assign(Error("private"), { code: "40001" })
+    }
+    return apply(b, c, field, ...args)
+  }
+  f.grid()[1] = ["001", 123, 25]
+  for (const minutes of [1, 2, 4]) {
+    const now = Date.now()
+    await f.pull()
+    const issue = f.state.issues[0]
+    assert.ok(issue.retryAt >= now + minutes * 60000)
+    assert.doesNotMatch(issue.message, /private/)
+    await f.pull()
+    f.state.issues[0].retryAt = 0
+  }
+  await f.pull()
+  await f.pull()
+  assert.equal(attempts, 4)
+  assert.match(f.state.issues[0].message, /limit reached/)
+  assert.deepEqual(f.writes, [["qty", 25]])
+})
+test("legacy interrupted fields recover only against unchanged store data", async () => {
+  for (const changed of [false, true]) {
+    const f = fixture()
+    await f.push()
+    f.grid()[1] = ["001", 123, 25]
+    f.state.issues = ["price", "qty"].map((field, i) => ({
+      sku: "001",
+      field,
+      value: [123, 25][i],
+      message:
+        "Interrupted store write. Verify the native value before submitting a new edit.",
+    }))
+    if (changed) {
+      f.native.price = 130
+      f.native.qty = 7
+    }
+    await f.pull()
+    await f.pull()
+    assert.deepEqual(
+      f.writes,
+      changed
+        ? []
+        : [
+            ["price", 123],
+            ["qty", 25],
+          ]
+    )
+    assert.equal(f.state.issues.length, changed ? 2 : 0)
+  }
+})
+test("catalog explains the exact stock check that blocked a quantity", async () => {
+  const { catalog } = require("../.medusa/server/src/sync/catalog")
+  const item = {
+    inventory_item_id: "i",
+    required_quantity: 1,
+    inventory: {
+      location_levels: [
+        { id: "l", location_id: "office", stocked_quantity: 0 },
+      ],
+    },
+  }
+  const variant = {
+    id: "v",
+    sku: "001",
+    manage_inventory: true,
+    inventory_items: [item],
+  }
+  for (const [changes, problem] of [
+    [{ manage_inventory: false }, /tracking is disabled/],
+    [{ inventory_items: [] }, /No inventory item/],
+    [{ inventory_items: [item, item] }, /Multiple inventory items/],
+    [{ inventory_items: [{ ...item, required_quantity: 2 }] }, /one unit/],
+    [
+      { inventory_items: [{ ...item, inventory: { location_levels: [] } }] },
+      /No stock level/,
+    ],
+  ]) {
+    const scope = {
+      resolve: () => ({
+        graph: async () => ({ data: [{ ...variant, ...changes }] }),
+      }),
+    }
+    const [row] = await catalog(scope, { locationId: "office" })
+    assert.match(row.stockProblem, problem)
+    assert.equal(row.qty, null)
+  }
+  const scope = {
+    resolve: () => ({
+      graph: async () => ({
+        data: [variant, { ...variant, id: "v2", sku: "002" }],
+      }),
+    }),
+  }
+  for (const row of await catalog(scope, { locationId: "office" }))
+    assert.match(row.stockProblem, /shared/)
+})
+test("a newer stock version blocks a pending retry even at the original count", async () => {
+  const f = fixture()
+  f.native.stockVersion = "v1"
+  await f.push()
+  f.grid()[1][2] = 20
+  f.state.issues = [
+    {
+      sku: "001",
+      field: "qty",
+      value: 20,
+      message: "timeout",
+      attempts: 1,
+      retryAt: 0,
+    },
+  ]
+  f.native.stockVersion = "v2"
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [])
+  assert.match(f.state.issues[0].message, /Inventory changed/)
 })

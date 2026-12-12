@@ -1,6 +1,7 @@
 import { rowReports, type RowReport } from "./row-status"
 import { randomInt, randomUUID } from "node:crypto"
-import { Conflict } from "./catalog"
+import { interrupted, retryTime, writeIssue } from "./retry"
+import { Conflict, stockMappingProblem } from "./catalog"
 import {
   digest,
   duplicateSkus,
@@ -10,6 +11,9 @@ import {
 } from "./grid"
 import type { Workbook } from "./google"
 import type {
+  Intent,
+  SyncChange,
+  SyncResult,
   CatalogRow,
   Field,
   Receipt,
@@ -31,6 +35,10 @@ export interface Operations {
     | "removeBackup"
     | "cancelBatch"
   >
+  batch?(
+    changes: SyncChange[],
+    execute: () => Promise<SyncResult>
+  ): Promise<void>
   report?(rows: RowReport[]): Promise<void>
   catalog(): Promise<CatalogRow[]>
   apply(
@@ -290,7 +298,7 @@ export async function pull(
   const previous = state.issues
   const current = new Map((await ops.catalog()).map((r) => [r.sku, r]))
   if (state.intent) {
-    const { sku, field, value } = state.intent
+    const { sku, field, value, creatingPrice } = state.intent
     const row = baselines.get(sku)
     const native = current.get(sku)
     if (
@@ -298,21 +306,25 @@ export async function pull(
       native?.[field] === value &&
       row.variantId === native.variantId &&
       (field === "qty"
-        ? row.levelId === native.levelId
-        : row.priceId === native.priceId)
+        ? !stockMappingProblem(row, native)
+        : creatingPrice
+          ? !!native.priceId &&
+            !!row.priceSetId &&
+            row.priceSetId === native.priceSetId
+          : row.priceId === native.priceId)
     )
       acceptNativeField(row, native, field)
-    else
-      previous.push({
-        sku,
-        field,
-        value,
-        message:
-          "Interrupted store write. Verify the native value before submitting a new edit.",
-      })
+    else {
+      const i = previous.findIndex(
+        (issue) => issue.sku === sku && issue.field === field
+      )
+      if (i >= 0) previous.splice(i, 1)
+      previous.push(interrupted(state.intent))
+    }
     state.intent = null
     await ops.save(state)
   }
+  const pending: { edit: Intent; before: CatalogRow; native: CatalogRow }[] = []
   const patches: CellPatch[] = []
   const rowIndices = new Map(
     source.grid.slice(1).map((r, index) => [r[0], index + 1])
@@ -384,7 +396,23 @@ export async function pull(
         })
         continue
       }
-      if (store === null && prior !== null) {
+      if (field === "qty") {
+        const problem = stockMappingProblem(before, native)
+        if (problem) {
+          if (!blank(value) || prior !== null)
+            issues.push({ sku: row.sku, field, message: problem })
+          continue
+        }
+      }
+      // An unchanged sheet value must not undo a deliberate price deletion.
+      const createPrice =
+        field === "price" &&
+        store === null &&
+        !!native.priceSetId &&
+        native.priceSetId === before.priceSetId &&
+        value !== prior &&
+        validNumber("price", value, config.currencyDigits)
+      if (store === null && prior !== null && !createPrice) {
         issues.push({
           sku: row.sku,
           field,
@@ -429,11 +457,31 @@ export async function pull(
       const held = previous.find(
         (i) => i.sku === row.sku && i.field === field && i.value === value
       )
-      if (held && store !== value) {
+      if (store === value) {
+        acceptNativeField(before, native, field)
+        continue
+      }
+      const due = held && retryTime(held, createPrice)
+      if (held && (due === undefined || due > Date.now())) {
         issues.push(held)
         continue
       }
-      if (store !== prior && store !== value) {
+      if (
+        held &&
+        field === "qty" &&
+        before.stockVersion &&
+        before.stockVersion !== native.stockVersion
+      ) {
+        issues.push({
+          sku: row.sku,
+          field,
+          value,
+          message:
+            "Inventory changed since the interrupted write. Review the current count.",
+        })
+        continue
+      }
+      if (store !== prior && store !== value && !createPrice) {
         issues.push({
           sku: row.sku,
           field,
@@ -446,7 +494,39 @@ export async function pull(
         })
         continue
       }
-      const edit = { sku: row.sku, field, value }
+      const edit: Intent = {
+        sku: row.sku,
+        field,
+        value,
+        attempts: held ? (held.attempts ?? 1) + 1 : 1,
+        observedSince:
+          held?.observedSince === undefined
+            ? state.lastRead
+            : held.observedSince,
+        ...(createPrice ? { creatingPrice: true } : {}),
+      }
+      pending.push({ edit, before, native })
+    }
+  }
+  const changes: SyncChange[] = [
+    ...pending.map(({ edit: { sku, field, value } }) => ({
+      sku,
+      field,
+      value,
+      target: "store" as const,
+    })),
+    ...patches.map(({ native, field, after }) => ({
+      sku: native.sku,
+      field,
+      value: after,
+      target: "sheet" as const,
+    })),
+    ...additions.map(({ sku }) => ({ sku, target: "append" as const })),
+  ]
+  const execute = async (): Promise<SyncResult> => {
+    const failed: SyncResult["failed"] = []
+    for (const { edit, before, native } of pending) {
+      const { sku, field, value } = edit
       state.intent = edit
       await ops.checkpoint(edit)
       let receipt: Receipt
@@ -456,57 +536,63 @@ export async function pull(
           native,
           field,
           value,
-          state.lastRead
+          edit.observedSince ?? null
         )
-        if (field === "qty" && version) before.stockVersion = version
+        if (field === "qty" && version) native.stockVersion = version
         const time = new Date().toISOString()
         receipt = {
           ...edit,
           applied: true,
+          ...(field === "price" ? { priceId: native.priceId } : {}),
           time,
           before: native[field],
           stockVersion: version || undefined,
         }
-        state.recent = [
-          {
-            sku: row.sku,
-            field,
-            before: native[field],
-            after: value,
-            time,
-          },
-          ...state.recent,
-        ].slice(0, 100)
-        before[field] = value
-        native[field] = value
       } catch (error) {
-        if (!(error instanceof Conflict)) throw error
-        const issue = { ...edit, message: error.message }
+        const issue = writeIssue(edit, error)
         issues.push(issue)
+        failed.push({ sku, field, message: issue.message })
         receipt = { ...edit, issue }
       }
       await ops.checkpoint(receipt)
+      if (receipt.applied && receipt.time) {
+        state.recent = [
+          {
+            sku,
+            field,
+            before: native[field],
+            after: value,
+            time: receipt.time,
+          },
+          ...state.recent,
+        ].slice(0, 100)
+        native[field] = value
+        acceptNativeField(before, native, field)
+      }
       state.intent = null
     }
-  }
-  state.issues = issues
-  state.lastRead = started
-  state.lastError = null
-  if (patches.length || additions.length) {
-    const plan = {
-      ...newBackup(),
-      patches,
-      additions,
-      appendAt: source.grid.length,
-      gridRows: source.rows,
+    state.issues = issues
+    state.lastRead = started
+    state.lastError = null
+    if (patches.length || additions.length) {
+      const plan = {
+        ...newBackup(),
+        patches,
+        additions,
+        appendAt: source.grid.length,
+        gridRows: source.rows,
+      }
+      state.sheetPlan = plan
+      await ops.save(state)
+      await ops.workbook.writeChanges(plan)
+      await finishChanges(state, ops, plan)
+    } else {
+      await ops.save(state)
     }
-    state.sheetPlan = plan
-    await ops.save(state)
-    await ops.workbook.writeChanges(plan)
-    await finishChanges(state, ops, plan)
-  } else {
-    await ops.save(state)
+    return { applied: changes.length - failed.length, failed }
   }
+  if (changes.length && ops.batch) await ops.batch(changes, execute)
+  else await execute()
   if (ops.report) {
     const checked = source.grid.map((row) => [...row])
     for (const patch of patches)

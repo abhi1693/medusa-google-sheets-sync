@@ -18,6 +18,14 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+  redis:
+    image: redis:7-alpine
+    profiles: [ci]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 30
   native:
     extends: { service: tools, file: compose.yaml }
     profiles: [ci]
@@ -27,4 +35,5 @@ services:
       DATABASE_URL: postgres://sheets_test:isolated_fixture@db:5432/sheets_test
     depends_on:
       db: {condition: service_healthy}
+      redis: {condition: service_healthy}
     command: node tests/native/run.cjs

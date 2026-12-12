@@ -18,6 +18,12 @@ module.exports = defineConfig({
       authCors: "",
     },
   },
+  modules: [
+    {
+      resolve: "@medusajs/medusa/workflow-engine-redis",
+      options: { redis: { redisUrl: "redis://redis:6379" } },
+    },
+  ],
   plugins: [
     {
       resolve: "@abhi1693/medusa-google-sheets-sync",
