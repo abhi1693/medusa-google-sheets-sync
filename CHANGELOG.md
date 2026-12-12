@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.5
+
+Fix native transactions in scheduled syncs. [Release and upgrade notes](docs/releases/0.0.5.md)
+
 ## 0.0.4
 
 Run one workflow per incremental sync, create missing base prices, retry interrupted edits safely and report stock mapping errors. [Release and upgrade notes](docs/releases/0.0.4.md)

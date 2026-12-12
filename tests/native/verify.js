@@ -293,6 +293,29 @@ exports.default = async function verify({ container }) {
       .map((cell) => cell.userEnteredValue),
     [{ stringValue: "001" }, { numberValue: 100 }, { numberValue: 10 }]
   )
+  const {
+    createStep,
+    createWorkflow,
+    StepResponse,
+    WorkflowResponse,
+  } = require("@medusajs/framework/workflows-sdk")
+  const job = require(
+    path.join(root, ".medusa/server/src/jobs/reconcile-google-sheet")
+  ).default
+  const scheduledStep = createStep(
+    "test-sheets-scheduled-step",
+    async (_input, { container: scope }) => {
+      await job(scope)
+      return new StepResponse(true)
+    }
+  )
+  const scheduled = createWorkflow(
+    "test-sheets-scheduled-job",
+    function (input) {
+      return new WorkflowResponse(scheduledStep(input))
+    }
+  )
+  const runScheduled = () => scheduled(container).run({ input: {} })
   const executions = () =>
     container
       .resolve(Modules.WORKFLOW_ENGINE)
@@ -399,7 +422,8 @@ exports.default = async function verify({ container }) {
   )
   row()[1] = { userEnteredValue: { numberValue: 120 } }
   row()[2] = { userEnteredValue: { numberValue: 15 } }
-  await synchronize(container, "pull")
+  await runScheduled()
+  assert.deepEqual((await status(container)).issues, [])
   let [native] = await catalog(container, options)
   assert.deepEqual([native.price, native.qty], [120, 15])
   const level = await inventory.retrieveInventoryLevelByItemAndLocation(
@@ -668,7 +692,7 @@ exports.default = async function verify({ container }) {
   sheets.set(0, [])
   await synchronize(container, "push")
   row()[1] = { userEnteredValue: { stringValue: "45,477" } }
-  await synchronize(container, "reconcile")
+  await runScheduled()
   const [createdPrice] = await catalog(
     container,
     { ...options, currencyCode: "kwd" },

@@ -15,6 +15,14 @@ const legacyInterrupted =
   "Interrupted store write. Verify the native value before submitting a new edit."
 export function retryTime(issue: Issue, creating: boolean) {
   if (issue.retryAt !== undefined) return issue.retryAt
+  // 0.0.4 saved this generic message when the scheduled job could not
+  // open a transaction. Recheck the same edit once against its baseline.
+  if (
+    issue.message ===
+      "Store write failed. Check the worker logs and verify the store value." &&
+    (issue.attempts ?? 1) < 4
+  )
+    return 0
   if (
     !issue.attempts &&
     (issue.message === legacyInterrupted ||
@@ -68,7 +76,7 @@ export function writeIssue(edit: Intent, error: unknown): Issue {
   return {
     ...edit,
     message:
-      "Store write failed" +
+      "Store update could not be verified" +
       (safeCode ? " (" + safeCode + ")" : "") +
       ". Check the worker logs and verify the store value.",
   }

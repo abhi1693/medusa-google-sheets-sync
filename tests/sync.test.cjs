@@ -735,3 +735,32 @@ test("a newer stock version blocks a pending retry even at the original count", 
   assert.deepEqual(f.writes, [])
   assert.match(f.state.issues[0].message, /Inventory changed/)
 })
+
+test("a blocked 0.0.4 job is rechecked once and a new unknown failure stays held", async () => {
+  const f = fixture()
+  await f.push()
+  f.grid()[1] = ["001", 234, 11]
+  f.state.issues = ["price", "qty"].map((field, i) => ({
+    sku: "001",
+    field,
+    value: [234, 11][i],
+    attempts: 2,
+    message:
+      "Store write failed. Check the worker logs and verify the store value.",
+  }))
+  let failures = 0
+  const apply = f.ops.apply
+  f.ops.apply = async (b, c, field, ...args) => {
+    if (field === "price") {
+      failures++
+      throw Error("private")
+    }
+    return apply(b, c, field, ...args)
+  }
+  await f.pull()
+  await f.pull()
+  assert.equal(failures, 1)
+  assert.deepEqual(f.writes, [["qty", 11]])
+  assert.equal(f.state.issues.length, 1)
+  assert.doesNotMatch(f.state.issues[0].message, /private/)
+})
