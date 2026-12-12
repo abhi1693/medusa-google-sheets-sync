@@ -770,7 +770,37 @@ exports.default = async function verify({ container }) {
   assert.equal(createdPrice.price, 45477)
   assert.ok(createdPrice.priceId)
   row()[1] = { userEnteredValue: { numberValue: 1.234 } }
+  const activeBinding = (await runtime(container)).id
+  const [heldRecord] = await service.listSheetSyncStates({ id: activeBinding })
+  heldRecord.data.issues = [
+    {
+      sku: "001",
+      field: "price",
+      value: 1.234,
+      attempts: 3,
+      message:
+        "Store update could not be verified. Check the worker logs and verify the store value.",
+    },
+  ]
+  await service.updateSheetSyncStates({
+    id: activeBinding,
+    data: heldRecord.data,
+  })
+  const priorRuns = (await executions()).length
+  await runScheduled()
+  assert.equal((await executions()).length, priorRuns)
   await synchronize(container, "pull")
+  await synchronize(container, "pull")
+  assert.equal((await executions()).length, priorRuns + 1)
+  assert.equal(
+    (await status(container)).issues.some(
+      (i) => i.sku === "001" && i.field === "price"
+    ),
+    false
+  )
+  console.log(
+    "PASS manual pull rechecks a held field once and scheduled sync leaves it alone."
+  )
   const [kwd] = await catalog(
     container,
     { ...options, currencyCode: "kwd" },

@@ -897,3 +897,83 @@ test("color rules follow mapped fields and preserve unrelated formatting when re
   )
   assert.equal(configure(true, rules, 27).length, 18)
 })
+
+test("manual pull retries LOCOM5 once with fresh edits, notifications and scheduled polls leave it held", async () => {
+  const f = fixture(),
+    batches = []
+  Object.assign(f.native, {
+    sku: "LOCOM5",
+    price: null,
+    priceId: "",
+    qty: 0,
+    stockVersion: "old",
+  })
+  const other = {
+    ...f.native,
+    sku: "OTHER",
+    variantId: "v2",
+    price: 25,
+    priceId: "p",
+  }
+  f.ops.catalog = async () => structuredClone([f.native, other])
+  f.ops.batch = async (changes, steps) => {
+    batches.push(changes)
+    for (const step of Object.values(steps)) await step()
+  }
+  f.ops.apply = async (before, current, field, value) => {
+    const target = current.sku === "OTHER" ? other : f.native
+    if (field === "price") current.priceId = target.priceId = "created"
+    target[field] = value
+  }
+  await f.push()
+  f.grid()[1] = ["LOCOM5", 9800, 2]
+  f.state.issues = ["price", "qty"].map((field, i) => ({
+    sku: "LOCOM5",
+    field,
+    value: [9800, 2][i],
+    attempts: 3,
+    message:
+      "Store update could not be verified. Check the worker logs and verify the store value.",
+  }))
+  await f.pull()
+  f.ops.scheduled = false
+  await f.pull()
+  assert.equal(batches.length, 0)
+  f.grid()[2][2] = 6
+  f.ops.manualPull = true
+  await f.pull()
+  await f.pull()
+  assert.equal(batches.length, 1)
+  assert.deepEqual(
+    batches[0].map((x) => [x.sku, x.field, x.value]),
+    [
+      ["LOCOM5", "price", 9800],
+      ["LOCOM5", "qty", 2],
+      ["OTHER", "qty", 6],
+    ]
+  )
+  assert.deepEqual(f.state.issues, [])
+  assert.equal(f.native.price, 9800)
+  assert.equal(f.native.qty, 2)
+})
+test("manual retry keeps changed stock, deleted prices and conflicts protected", async () => {
+  const f = fixture()
+  f.native.stockVersion = "v1"
+  await f.push()
+  f.grid()[1] = ["001", 150, 12]
+  f.state.issues = ["price", "qty"].map((field, i) => ({
+    sku: "001",
+    field,
+    value: [150, 12][i],
+    message:
+      "Store update could not be verified. Check the worker logs and verify the store value.",
+  }))
+  f.ops.manualPull = true
+  f.native.price = null
+  f.native.priceId = ""
+  f.native.stockVersion = "v2"
+  await f.pull()
+  await f.pull()
+  assert.deepEqual(f.writes, [])
+  assert.equal(f.state.issues.length, 2)
+})

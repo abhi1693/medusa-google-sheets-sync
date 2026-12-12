@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.11
+
+Retry eligible failed writes on manual Sheet to Store imports. [Release and upgrade notes](docs/releases/0.0.11.md)
+
 ## 0.0.10
 
 Add optional blank row cleanup before sorting and numbering. [Release and upgrade notes](docs/releases/0.0.10.md)

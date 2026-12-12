@@ -6,6 +6,7 @@ export interface Operations {
     batch?(changes: SyncChange[], steps: SyncSteps): Promise<void>;
     notificationId?: string;
     scheduled?: boolean;
+    manualPull?: boolean;
     retryPrice?: {
         sku: string;
         value: number;

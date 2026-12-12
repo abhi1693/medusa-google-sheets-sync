@@ -48,6 +48,7 @@ export interface CatalogRow extends SyncRow {
 }
 export type SheetRow = { sku: string; price: unknown; qty: unknown }
 export type Issue = {
+  retryableWrite?: boolean
   retryAt?: number
   attempts?: number
   observedSince?: string | null

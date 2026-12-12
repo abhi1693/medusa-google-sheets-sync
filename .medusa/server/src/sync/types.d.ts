@@ -46,6 +46,7 @@ export type SheetRow = {
     qty: unknown;
 };
 export type Issue = {
+    retryableWrite?: boolean;
     retryAt?: number;
     attempts?: number;
     observedSince?: string | null;

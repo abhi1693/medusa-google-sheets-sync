@@ -11,6 +11,21 @@ const transient = new Map([
   ["EAI_AGAIN", "Temporary network lookup failure"],
   ["57P03", "Database unavailable"],
 ])
+// Older checkpoints predate the structured flag. Only recognize known
+// write failures, never validation, mapping or reservation conflicts.
+export function canRetryWrite(issue: Issue) {
+  return (
+    issue.retryableWrite === true ||
+    issue.retryAt !== undefined ||
+    /^(Store update could not be verified(?: \([A-Z0-9]{5}\))?\.|Store write failed\.|Interrupted store write\.)/.test(
+      issue.message
+    ) ||
+    issue.message.endsWith(
+      ". Retry limit reached. Verify the store value before editing again."
+    )
+  )
+}
+
 export function interrupted(
   edit: Intent,
   reason = "Interrupted store write"
@@ -19,6 +34,7 @@ export function interrupted(
   if (attempts >= 4)
     return {
       ...edit,
+      retryableWrite: true,
       attempts,
       message:
         reason +
@@ -27,6 +43,7 @@ export function interrupted(
   const minutes = 2 ** (attempts - 1)
   return {
     ...edit,
+    retryableWrite: true,
     attempts,
     retryAt: Date.now() + minutes * 60000,
     message:
@@ -55,6 +72,7 @@ export function writeIssue(edit: Intent, error: unknown): Issue {
   })
   return {
     ...edit,
+    retryableWrite: true,
     message:
       "Store update could not be verified" +
       (safeCode ? " (" + safeCode + ")" : "") +

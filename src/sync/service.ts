@@ -148,6 +148,7 @@ export async function synchronize(
         catalog: () => catalog(scope, config),
         notificationId: trigger?.notificationId,
         retryPrice: trigger?.retryPrice,
+        manualPull: direction === "pull" && !trigger?.retryPrice,
         scheduled: direction === "reconcile" && !trigger?.notificationId,
         batch: runChanges.bind(
           null,

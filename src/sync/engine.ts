@@ -1,6 +1,6 @@
 import { rowReports, type RowReport } from "./row-status"
 import { randomInt, randomUUID } from "node:crypto"
-import { interrupted, writeIssue } from "./retry"
+import { canRetryWrite, interrupted, writeIssue } from "./retry"
 import { Conflict, stockMappingProblem } from "./catalog"
 import {
   digest,
@@ -40,6 +40,7 @@ export interface Operations {
   batch?(changes: SyncChange[], steps: SyncSteps): Promise<void>
   notificationId?: string
   scheduled?: boolean
+  manualPull?: boolean
   retryPrice?: { sku: string; value: number }
   report?(rows: RowReport[]): Promise<void>
   catalog(): Promise<CatalogRow[]>
@@ -493,11 +494,22 @@ export async function pull(
       if (
         held &&
         !selected &&
+        !(ops.manualPull && canRetryWrite(held)) &&
         (!ops.scheduled ||
           held.retryAt === undefined ||
           held.retryAt > Date.now())
       ) {
         issues.push(held)
+        continue
+      }
+      if (held && field === "price" && createPrice && prior !== null) {
+        issues.push({
+          sku: row.sku,
+          field,
+          value,
+          message:
+            "The store price was removed after the failed write. Review it before entering a new value.",
+        })
         continue
       }
       if (
@@ -560,9 +572,10 @@ export async function pull(
   }
   // A scheduled retry must never piggyback on a new edit.
   if (
-    pending.some(({ edit }) => edit.attempts === 1) ||
-    patches.length ||
-    additions.length
+    !ops.manualPull &&
+    (pending.some(({ edit }) => edit.attempts === 1) ||
+      patches.length ||
+      additions.length)
   ) {
     for (let i = pending.length - 1; i >= 0; i--) {
       const { edit } = pending[i]
