@@ -4,7 +4,12 @@ import {
   oauthEnabled,
   type GoogleCredential,
 } from "./oauth"
-import { defaultColumns, parseColumns, type SheetColumns } from "./columns"
+import {
+  defaultColumns,
+  parseColumns,
+  type SheetColumns,
+  type WorksheetColumn,
+} from "./columns"
 import {
   createCipheriv,
   createDecipheriv,
@@ -37,6 +42,7 @@ export class SettingsError extends Error {
 }
 type Credentials = { client_email: string; private_key: string }
 interface Stored {
+  statusColumn?: WorksheetColumn | null
   pendingConsent?: string | null
   columnHeaders?: SheetColumns | null
   columns?: SheetColumns
@@ -116,6 +122,7 @@ export async function runtime(scope: MedusaContainer) {
   const [record] = await service.listSheetSyncConfigurations({ id: "default" })
   const saved = (record?.data || {}) as Stored
   const config: SyncSettings = {
+    statusColumn: saved.statusColumn ?? null,
     columns: saved.columns ?? defaultColumns,
     columnHeaders: saved.columnHeaders ?? undefined,
     spreadsheetId: saved.spreadsheetId ?? "",
@@ -168,7 +175,7 @@ async function worksheetColumns(state: Runtime) {
 }
 export async function listWorksheetColumns(scope: MedusaContainer) {
   const state = await runtime(scope)
-  return { revision: state.revision, columns: await worksheetColumns(state) }
+  return { revision: state.revision, ...(await worksheetColumns(state)) }
 }
 export async function readSettings(scope: MedusaContainer) {
   const { config, revision, saved, credentials, service, id } =
@@ -185,6 +192,7 @@ export async function readSettings(scope: MedusaContainer) {
   ])
   return {
     revision,
+    statusColumn: config.statusColumn,
     columns: config.columns,
     spreadsheetId: config.spreadsheetId,
     sheetId: config.sheetId,
@@ -451,7 +459,14 @@ export async function changeSettings(
     }
     const destinationChanged =
       bindingId({ ...state.config, ...edits }) !== bindingId(state.config)
-    const mappingChanged = "columns" in edits && !!edits.columns
+    const statusEdited =
+      input.section === "sync" && input.statusColumn !== undefined
+    const mappingChanged = !!edits.columns || statusEdited
+    if (
+      saved.spreadsheetId !== state.config.spreadsheetId ||
+      saved.sheetId !== state.saved.sheetId
+    )
+      saved.statusColumn = null
     if (destinationChanged) saved.columnHeaders = null
     if (destinationChanged || mappingChanged) {
       const [row] = await state.service.listSheetSyncStates({ id: state.id })
@@ -470,8 +485,35 @@ export async function changeSettings(
           "Finish the pending sync before changing its destination.",
           409
         )
-      if (mappingChanged && edits.columns) {
-        const available = await worksheetColumns(state)
+      const options = mappingChanged ? await worksheetColumns(state) : undefined
+      if (statusEdited && options) {
+        const selection = input.statusColumn
+        if (selection === null) saved.statusColumn = null
+        else {
+          const found = options.statusColumns.find(
+            (c) => c.letter === selection
+          )
+          if (!found || found.header !== input.selectedStatusHeader)
+            throw new SettingsError(
+              "The Sync status header changed. Refresh the columns and select it again.",
+              409
+            )
+          saved.statusColumn = found
+        }
+      }
+      if (
+        mappingChanged &&
+        saved.statusColumn &&
+        (edits.columns ?? state.config.columns ?? defaultColumns).includes(
+          saved.statusColumn.letter
+        )
+      )
+        throw new SettingsError(
+          "Choose a different column for Sync status.",
+          422
+        )
+      if (edits.columns && options) {
+        const available = options.columns
         const selected = edits.columns.map((letter) =>
           available.find((column) => column.letter === letter)
         )

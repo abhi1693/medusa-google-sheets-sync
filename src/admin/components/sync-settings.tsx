@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { sdk } from "../lib/client"
 
 export interface Settings {
+  statusColumn?: WorksheetColumn | null
   columns: SheetColumns
   revision: number
   spreadsheetId: string
@@ -54,6 +55,8 @@ function draftOf(settings: Settings) {
   return {
     revision: settings.revision,
     mappingEdited: false,
+    statusEdited: false,
+    statusColumn: settings.statusColumn ?? null,
     selectedHeaders: settings.headers ?? ["", "", ""],
     columns: settings.columns ?? defaultColumns,
     spreadsheetId: settings.spreadsheetId,
@@ -86,6 +89,7 @@ export function SettingsPanel({
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
   const [available, setAvailable] = useState<WorksheetColumn[] | null>(null)
+  const [statusColumns, setStatusColumns] = useState<WorksheetColumn[]>([])
   const [columnError, setColumnError] = useState("")
   const [reload, setReload] = useState(0)
   const openRevision = connection ? undefined : draft?.revision
@@ -95,9 +99,11 @@ export function SettingsPanel({
     setAvailable(null)
     setColumnError("")
     sdk.client
-      .fetch<{ revision: number; columns: WorksheetColumn[] }>(
-        settingsEndpoint + "?view=columns"
-      )
+      .fetch<{
+        revision: number
+        columns: WorksheetColumn[]
+        statusColumns: WorksheetColumn[]
+      }>(settingsEndpoint + "?view=columns")
       .then((result) => {
         if (!active) return
         if (result.revision !== openRevision)
@@ -105,6 +111,7 @@ export function SettingsPanel({
             "Settings changed. Close this form and reload the page."
           )
         setAvailable(result.columns)
+        setStatusColumns(result.statusColumns)
       })
       .catch((error) => {
         if (active) setColumnError(errorText(error))
@@ -190,6 +197,15 @@ export function SettingsPanel({
       setError("Choose three different worksheet columns.")
       return
     }
+    if (
+      !connection &&
+      (draft.statusEdited || draft.mappingEdited) &&
+      draft.statusColumn &&
+      draft.columns.includes(draft.statusColumn.letter)
+    ) {
+      setError("Choose a different column for Sync status.")
+      return
+    }
     setBusy(action)
     setError("")
     setMessage("")
@@ -210,6 +226,12 @@ export function SettingsPanel({
             ? {
                 columns: draft.columns,
                 selectedHeaders: draft.selectedHeaders,
+              }
+            : {}),
+          ...(draft.statusEdited
+            ? {
+                statusColumn: draft.statusColumn?.letter ?? null,
+                selectedStatusHeader: draft.statusColumn?.header,
               }
             : {}),
           currencyCode: draft.currencyCode,
@@ -367,6 +389,13 @@ export function SettingsPanel({
                     (settings.columns ?? defaultColumns)[i] + " · " + header
                 )
                 .join(" / ")}
+            </Row>
+            <Row label="Sync status column">
+              {settings.statusColumn
+                ? settings.statusColumn.letter +
+                  " · " +
+                  (settings.statusColumn.header || "Sync status")
+                : "Automatic"}
             </Row>
             <Row label="Scheduled check">Every minute</Row>
           </>
@@ -647,6 +676,45 @@ export function SettingsPanel({
                               </Select>
                             </div>
                           ))
+                        )}
+                        {available && !columnError && (
+                          <div>
+                            <Label htmlFor="sheets-status-column">
+                              Sync status column
+                            </Label>
+                            <Select
+                              value={draft.statusColumn?.letter ?? "auto"}
+                              onValueChange={(letter) =>
+                                update({
+                                  statusColumn:
+                                    statusColumns.find(
+                                      (column) => column.letter === letter
+                                    ) ?? null,
+                                  statusEdited: true,
+                                })
+                              }
+                            >
+                              <Select.Trigger id="sheets-status-column">
+                                <Select.Value placeholder="Select a worksheet column" />
+                              </Select.Trigger>
+                              <Select.Content>
+                                <Select.Item value="auto">
+                                  Automatic
+                                </Select.Item>
+                                {statusColumns.map(({ letter, header }) => (
+                                  <Select.Item
+                                    key={letter}
+                                    value={letter}
+                                    disabled={draft.columns.includes(letter)}
+                                  >
+                                    {letter +
+                                      " · " +
+                                      (header || "Blank header")}
+                                  </Select.Item>
+                                ))}
+                              </Select.Content>
+                            </Select>
+                          </div>
                         )}
                         {settings.spreadsheetId && (
                           <Button

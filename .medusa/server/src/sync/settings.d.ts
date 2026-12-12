@@ -1,5 +1,5 @@
 import { type GoogleCredential } from "./oauth";
-import { type SheetColumns } from "./columns";
+import { type SheetColumns, type WorksheetColumn } from "./columns";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import type SheetSyncService from "../modules/google-sheets-sync/service";
 import type { SyncSettings } from "./types";
@@ -13,6 +13,7 @@ type Credentials = {
     private_key: string;
 };
 interface Stored {
+    statusColumn?: WorksheetColumn | null;
     pendingConsent?: string | null;
     columnHeaders?: SheetColumns | null;
     columns?: SheetColumns;
@@ -40,14 +41,19 @@ export declare function runtime(scope: MedusaContainer): Promise<{
 }>;
 export declare function locked<T>(scope: MedusaContainer, work: () => Promise<T>): Promise<T>;
 export declare function listWorksheetColumns(scope: MedusaContainer): Promise<{
-    revision: number;
     columns: {
         letter: string;
         header: string;
     }[];
+    statusColumns: {
+        letter: string;
+        header: string;
+    }[];
+    revision: number;
 }>;
 export declare function readSettings(scope: MedusaContainer): Promise<{
     revision: number;
+    statusColumn: WorksheetColumn | null | undefined;
     columns: SheetColumns | undefined;
     spreadsheetId: string;
     sheetId: number;

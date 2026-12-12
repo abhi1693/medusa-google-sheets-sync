@@ -1,10 +1,11 @@
-import type { SheetColumns } from "./columns";
+import type { SheetColumns, WorksheetColumn } from "./columns";
 import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http";
 export interface SyncOptions {
     lockProvider?: string;
     authorize: (req: AuthenticatedMedusaRequest, action: "view" | "push" | "pull" | "settings.view" | "settings.manage") => Promise<boolean>;
 }
 export interface SyncSettings {
+    statusColumn?: WorksheetColumn | null;
     columnHeaders?: SheetColumns;
     columns?: SheetColumns;
     spreadsheetId: string;

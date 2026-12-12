@@ -26,6 +26,8 @@ function draftOf(settings) {
   return {
     revision: settings.revision,
     mappingEdited: false,
+    statusEdited: false,
+    statusColumn: settings.statusColumn ?? null,
     selectedHeaders: settings.headers ?? ["", "", ""],
     columns: settings.columns ?? defaultColumns,
     spreadsheetId: settings.spreadsheetId,
@@ -52,6 +54,7 @@ function SettingsPanel({
   const [message, setMessage] = react.useState("");
   const [error, setError] = react.useState("");
   const [available, setAvailable] = react.useState(null);
+  const [statusColumns, setStatusColumns] = react.useState([]);
   const [columnError, setColumnError] = react.useState("");
   const [reload, setReload] = react.useState(0);
   const openRevision = connection ? void 0 : draft?.revision;
@@ -60,15 +63,14 @@ function SettingsPanel({
     let active = true;
     setAvailable(null);
     setColumnError("");
-    sdk.client.fetch(
-      settingsEndpoint + "?view=columns"
-    ).then((result) => {
+    sdk.client.fetch(settingsEndpoint + "?view=columns").then((result) => {
       if (!active) return;
       if (result.revision !== openRevision)
         throw new Error(
           "Settings changed. Close this form and reload the page."
         );
       setAvailable(result.columns);
+      setStatusColumns(result.statusColumns);
     }).catch((error2) => {
       if (active) setColumnError(errorText(error2));
     });
@@ -130,6 +132,10 @@ function SettingsPanel({
       setError("Choose three different worksheet columns.");
       return;
     }
+    if (!connection && (draft.statusEdited || draft.mappingEdited) && draft.statusColumn && draft.columns.includes(draft.statusColumn.letter)) {
+      setError("Choose a different column for Sync status.");
+      return;
+    }
     setBusy(action);
     setError("");
     setMessage("");
@@ -147,6 +153,10 @@ function SettingsPanel({
       ...draft.mappingEdited ? {
         columns: draft.columns,
         selectedHeaders: draft.selectedHeaders
+      } : {},
+      ...draft.statusEdited ? {
+        statusColumn: draft.statusColumn?.letter ?? null,
+        selectedStatusHeader: draft.statusColumn?.header
       } : {},
       currencyCode: draft.currencyCode,
       automatic: draft.automatic,
@@ -258,6 +268,7 @@ function SettingsPanel({
       ]).map(
         (header, i) => (settings.columns ?? defaultColumns)[i] + " · " + header
       ).join(" / ") }),
+      /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Sync status column", children: settings.statusColumn ? settings.statusColumn.letter + " · " + (settings.statusColumn.header || "Sync status") : "Automatic" }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Scheduled check", children: "Every minute" })
     ] }) }),
     !draft && message && /* @__PURE__ */ jsxRuntime.jsx("div", { role: "status", className: "px-6 py-3 txt-small text-ui-fg-subtle", children: message }),
@@ -487,6 +498,36 @@ function SettingsPanel({
                               }
                             )
                           ] }, label)),
+                          available && !columnError && /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
+                            /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-status-column", children: "Sync status column" }),
+                            /* @__PURE__ */ jsxRuntime.jsxs(
+                              ui.Select,
+                              {
+                                value: draft.statusColumn?.letter ?? "auto",
+                                onValueChange: (letter) => update({
+                                  statusColumn: statusColumns.find(
+                                    (column) => column.letter === letter
+                                  ) ?? null,
+                                  statusEdited: true
+                                }),
+                                children: [
+                                  /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Trigger, { id: "sheets-status-column", children: /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Value, { placeholder: "Select a worksheet column" }) }),
+                                  /* @__PURE__ */ jsxRuntime.jsxs(ui.Select.Content, { children: [
+                                    /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Item, { value: "auto", children: "Automatic" }),
+                                    statusColumns.map(({ letter, header }) => /* @__PURE__ */ jsxRuntime.jsx(
+                                      ui.Select.Item,
+                                      {
+                                        value: letter,
+                                        disabled: draft.columns.includes(letter),
+                                        children: letter + " · " + (header || "Blank header")
+                                      },
+                                      letter
+                                    ))
+                                  ] })
+                                ]
+                              }
+                            )
+                          ] }),
                           settings.spreadsheetId && /* @__PURE__ */ jsxRuntime.jsx(
                             ui.Button,
                             {

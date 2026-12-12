@@ -708,6 +708,14 @@ exports.default = async function verify({ container }) {
     (await listWorksheetColumns(container)).columns.map((c) => c.header),
     ["Sr No", "SKU", "Part Discripition", "Client rate", "Warehouse (Qty)"]
   )
+  sheets
+    .get(0)[0]
+    .values.push(textCell("Sync status"), textCell("Import result"))
+  assert.ok(
+    (await listWorksheetColumns(container)).statusColumns.some(
+      (c) => c.letter === "G" && c.header === "Import result"
+    )
+  )
   const mapped = {
     ...behavior,
     revision: 7,
@@ -716,6 +724,8 @@ exports.default = async function verify({ container }) {
     twoWay: true,
     columns: ["B", "D", "E"],
     selectedHeaders: ["SKU", "Client rate", "Warehouse (Qty)"],
+    statusColumn: "G",
+    selectedStatusHeader: "Import result",
   }
   const previousId = (await runtime(container)).id
   await assert.rejects(synchronize(container, "pull"), /Expected.*A1/)
@@ -727,7 +737,23 @@ exports.default = async function verify({ container }) {
     changeSettings(container, { ...mapped, columns: ["B", "C", "E"] }),
     /headers changed/
   )
+  await assert.rejects(
+    changeSettings(container, {
+      ...mapped,
+      statusColumn: "B",
+      selectedStatusHeader: "SKU",
+    }),
+    /different column for Sync status/
+  )
+  await assert.rejects(
+    changeSettings(container, { ...mapped, selectedStatusHeader: "Old title" }),
+    /Sync status header changed/
+  )
   await changeSettings(container, mapped)
+  assert.deepEqual((await readSettings(container)).statusColumn, {
+    letter: "G",
+    header: "Import result",
+  })
   assert.equal((await runtime(container)).id, previousId)
   assert.deepEqual((await readSettings(container)).columns, mapped.columns)
   const mappedRow = () =>
@@ -744,20 +770,25 @@ exports.default = async function verify({ container }) {
   )
   assert.deepEqual([edited.price, edited.qty], [4.123, 21])
   assert.equal(
-    mappedRow()[5].userEnteredValue.stringValue,
+    mappedRow()[6].userEnteredValue.stringValue,
     "Price synced. Quantity synced"
+  )
+  assert.equal(mappedRow()[5]?.userEnteredValue, undefined)
+  assert.equal(
+    sheets.get(0)[0].values[6].userEnteredValue.stringValue,
+    "Import result"
   )
   mappedRow()[3] = { userEnteredValue: { numberValue: 4.321 } }
   mappedRow()[4] = { userEnteredValue: { numberValue: 1 } }
   await synchronize(container, "pull")
   assert.match(
-    mappedRow()[5].userEnteredValue.stringValue,
+    mappedRow()[6].userEnteredValue.stringValue,
     /Price synced.*Quantity failed.*reservations/
   )
   mappedRow()[4] = { userEnteredValue: { numberValue: 21 } }
   await synchronize(container, "pull")
   assert.equal(
-    mappedRow()[5].userEnteredValue.stringValue,
+    mappedRow()[6].userEnteredValue.stringValue,
     "Price synced. Quantity synced"
   )
   await inventory.adjustInventory(item.id, warehouse.id, 2)

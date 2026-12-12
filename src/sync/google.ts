@@ -35,7 +35,7 @@ export class Workbook {
   constructor(
     private options: Pick<
       ResolvedOptions,
-      "spreadsheetId" | "sheetId" | "headers" | "columns"
+      "spreadsheetId" | "sheetId" | "headers" | "columns" | "statusColumn"
     >,
     credentials: GoogleCredential
   ) {
@@ -164,16 +164,18 @@ export class Workbook {
         cell?.userEnteredValue &&
         cell.userEnteredValue.stringValue !== statusHeader
     )
-    return Array.from(
+    const statusColumns = Array.from(
       { length: tab.properties.gridProperties.columnCount },
       (_, index) => ({
         letter: columnLetter(index),
         header: cells[index]?.userEnteredValue?.stringValue ?? "",
       })
-    ).filter(
+    )
+    const columns = statusColumns.filter(
       (column) =>
         column.header !== statusHeader && (!hasHeaders || column.header.trim())
     )
+    return { columns, statusColumns }
   }
   async read(sheetId = this.options.sheetId) {
     const result = await this.post<{ sheets: GoogleTab[] }>(
@@ -225,12 +227,30 @@ export class Workbook {
     const matches = header.flatMap((cell, i) =>
       cell?.userEnteredValue?.stringValue === statusHeader ? [i] : []
     )
-    if (matches.length > 1 || this.indexes.includes(matches[0]))
+    const selected = this.options.statusColumn
+    const selectedIndex = selected ? columnIndex(selected.letter) : undefined
+    if (selected && selectedIndex !== undefined) {
+      const cell = header[selectedIndex]?.userEnteredValue
+      const empty =
+        !cell &&
+        !selected.header &&
+        rows.every((row) => !row.values?.[selectedIndex]?.userEnteredValue)
+      if (
+        selectedIndex >= tab.properties.gridProperties.columnCount ||
+        this.indexes.includes(selectedIndex) ||
+        (!empty && cell?.stringValue !== (selected.header || statusHeader))
+      )
+        throw new WorkbookUnavailable(
+          "The mapped Sync status column changed. Refresh the columns in Sync settings and select it again."
+        )
+    }
+    if (!selected && (matches.length > 1 || this.indexes.includes(matches[0])))
       throw new WorkbookUnavailable(
         "Use one separate Sync status column, outside the SKU, price and quantity mapping."
       )
     // Append after all occupied cells, including merchant columns without a header.
-    const columnIndex =
+    const outputIndex =
+      selectedIndex ??
       matches[0] ??
       rows.reduce(
         (last, row) =>
@@ -241,12 +261,12 @@ export class Workbook {
         Math.max(...this.indexes) + 1
       )
     const requests: unknown[] = []
-    if (columnIndex >= tab.properties.gridProperties.columnCount)
+    if (outputIndex >= tab.properties.gridProperties.columnCount)
       requests.push({
         appendDimension: {
           sheetId,
           dimension: "COLUMNS",
-          length: columnIndex + 1 - tab.properties.gridProperties.columnCount,
+          length: outputIndex + 1 - tab.properties.gridProperties.columnCount,
         },
       })
     const known = new Map(
@@ -256,15 +276,15 @@ export class Workbook {
       const values = this.indexes.map((i) => cellValue(row.values?.[i]))
       const message =
         rowIndex === 0
-          ? statusHeader
+          ? selected?.header || statusHeader
           : values.every((v) => v === null || v === "")
             ? ""
             : (known.get(JSON.stringify(values)) ?? "Pending sync")
-      const current = row.values?.[columnIndex]?.userEnteredValue
+      const current = row.values?.[outputIndex]?.userEnteredValue
       if (current?.stringValue === message || (!current && !message)) continue
       requests.push({
         updateCells: {
-          start: { sheetId, rowIndex, columnIndex },
+          start: { sheetId, rowIndex, columnIndex: outputIndex },
           rows: [sheetRow([message || null])],
           fields: "userEnteredValue",
         },

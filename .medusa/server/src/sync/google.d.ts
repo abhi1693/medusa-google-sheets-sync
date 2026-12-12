@@ -7,14 +7,20 @@ export declare class Workbook {
     private options;
     private indexes;
     private auth;
-    constructor(options: Pick<ResolvedOptions, "spreadsheetId" | "sheetId" | "headers" | "columns">, credentials: GoogleCredential);
+    constructor(options: Pick<ResolvedOptions, "spreadsheetId" | "sheetId" | "headers" | "columns" | "statusColumn">, credentials: GoogleCredential);
     checkActive(): Promise<void>;
     verifyAccess(): Promise<string>;
     private post;
     listColumns(): Promise<{
-        letter: string;
-        header: string;
-    }[]>;
+        columns: {
+            letter: string;
+            header: string;
+        }[];
+        statusColumns: {
+            letter: string;
+            header: string;
+        }[];
+    }>;
     read(sheetId?: number): Promise<{
         grid: unknown[][];
         rows: number;
