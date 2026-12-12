@@ -18,10 +18,10 @@ In **Settings → Google Sheets Sync**, **Store to Sheet** fills an empty tab an
 
 ## Install
 
-Version 0.0.2 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
+Version 0.0.3 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
 
 ```sh
-npm install @abhi1693/medusa-google-sheets-sync@0.0.2
+npm install @abhi1693/medusa-google-sheets-sync@0.0.3
 ```
 
 Add the plugin to the existing `plugins` array in `medusa-config.ts`. Supply the application’s server-side staff authorization callback. The example uses an application-owned access policy.
@@ -106,7 +106,7 @@ docker compose -f compose.yaml -f compose.ci.yaml --profile ci run --rm native
 docker compose -f compose.yaml -f compose.ci.yaml --profile ci down
 ```
 
-The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.2 release notes](docs/releases/0.0.2.md) and the [maintainer release procedure](docs/releasing.md).
+The native fixture installs the packed plugin, builds a Medusa application, applies migrations, and exercises pricing, inventory and recovery against disposable PostgreSQL with a simulated Google transport. See the [v0.0.3 release notes](docs/releases/0.0.3.md) and the [maintainer release procedure](docs/releasing.md).
 
 ## License
 
