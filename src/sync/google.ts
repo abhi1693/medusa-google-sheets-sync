@@ -1,3 +1,4 @@
+import { statusColorRequests } from "./status-colors"
 import { statusHeader, type RowReport } from "./row-status"
 import { checkHeaders } from "./grid"
 import { googleScopes, oauthClient, type GoogleCredential } from "./oauth"
@@ -7,13 +8,31 @@ import { GoogleAuth } from "google-auth-library"
 import { cellValue, type Cell } from "./grid"
 import type { Backup, ExportPlan, SheetPlan, ResolvedOptions } from "./types"
 
+type OutputCell = Cell & { note?: string; effectiveValue?: unknown }
+type OutputRow = { values?: OutputCell[] }
+
+function emptyRow(row: OutputRow, serialIndex?: number) {
+  return !(row.values || []).some((cell, index) => {
+    if (cell?.note) return true
+    const value = cell?.userEnteredValue
+    if (!value) return !!cell?.effectiveValue
+    if (value.stringValue === "") return false
+    if (
+      index === serialIndex &&
+      (value.numberValue !== undefined || /^\d+$/.test(value.stringValue ?? ""))
+    )
+      return false
+    return true
+  })
+}
 type GoogleTab = {
+  conditionalFormats?: Parameters<typeof statusColorRequests>[4]
   properties: {
     sheetId: number
     title: string
     gridProperties: { rowCount: number; columnCount: number }
   }
-  data?: { rowData?: { values?: Cell[] }[] }[]
+  data?: { rowData?: OutputRow[] }[]
 }
 export class WorkbookUnavailable extends Error {}
 
@@ -41,6 +60,8 @@ export class Workbook {
       | "columns"
       | "serialColumn"
       | "statusColumn"
+      | "removeBlankRows"
+      | "colorSyncStatus"
       | "sortBySku"
     >,
     credentials: GoogleCredential
@@ -212,10 +233,9 @@ export class Workbook {
       title: tab.properties.title,
     }
   }
-  async writeStatuses(reports: RowReport[], afterSort = false): Promise<void> {
-    const sheetId = this.options.sheetId
+  private async outputTab(sheetId: number) {
     const { sheets } = await this.post<{ sheets: GoogleTab[] }>(
-      "getByDataFilter?fields=sheets(properties(sheetId,gridProperties),data(rowData(values(userEnteredValue,effectiveFormat(numberFormat(type))))))",
+      "getByDataFilter?fields=sheets(properties(sheetId,title,gridProperties),conditionalFormats,data(rowData(values(userEnteredValue,note,effectiveValue,effectiveFormat(numberFormat(type))))))",
       { dataFilters: [{ gridRange: { sheetId } }] }
     )
     const tab = sheets.find((tab) => tab.properties.sheetId === sheetId)
@@ -223,6 +243,69 @@ export class Workbook {
       throw new WorkbookUnavailable(
         "The connected worksheet could not be found."
       )
+    return tab
+  }
+  private async removeEmptyRows(rows: OutputRow[], serialIndex?: number) {
+    // Ignore unused rows at the bottom of the grid. Process contiguous gaps
+    // from the bottom so a deletion cannot shift the next target.
+    let end = rows.length
+    while (end > 1 && emptyRow(rows[end - 1])) end--
+    const ranges: {
+      sheetId: number
+      dimension: "ROWS"
+      startIndex: number
+      endIndex: number
+    }[] = []
+    for (let i = end - 1; i >= 1; i--) {
+      if (!emptyRow(rows[i], serialIndex)) continue
+      const last = ranges.at(-1)
+      if (last?.startIndex === i + 1) last.startIndex = i
+      else
+        ranges.push({
+          sheetId: this.options.sheetId,
+          dimension: "ROWS",
+          startIndex: i,
+          endIndex: i + 1,
+        })
+    }
+    if (!ranges.length) return false
+    const backup = {
+      backupId: randomInt(1, 2147483647),
+      backupTitle: "Row cleanup backup " + randomUUID(),
+    }
+    await this.post("batchUpdate", {
+      requests: [
+        this.copyTab(backup),
+        ...ranges.map((range) => ({ deleteDimension: { range } })),
+      ],
+    })
+    // The duplicate is the actual sheet immediately before deletion. Keep
+    // it if an editor filled a gap between our read and the atomic batch.
+    const snapshot = await this.outputTab(backup.backupId)
+    const original = snapshot.data?.[0]?.rowData ?? []
+    if (
+      snapshot.properties.title !== backup.backupTitle ||
+      ranges.some((r) =>
+        original
+          .slice(r.startIndex, r.endIndex)
+          .some((row) => !emptyRow(row, serialIndex))
+      )
+    )
+      throw new WorkbookUnavailable(
+        "A row changed during cleanup. Review the preserved tab " +
+          backup.backupTitle +
+          "."
+      )
+    await this.removeBackup(backup.backupId)
+    return true
+  }
+  async writeStatuses(
+    reports: RowReport[],
+    afterSort = false,
+    cleaned = false
+  ): Promise<void> {
+    const sheetId = this.options.sheetId
+    const tab = await this.outputTab(sheetId)
     const rows = tab.data?.[0]?.rowData || []
     const header = rows[0]?.values || []
     checkHeaders(
@@ -279,6 +362,13 @@ export class Workbook {
       throw new WorkbookUnavailable(
         "The mapped serial number column changed. Refresh the columns and select it again."
       )
+    if (
+      !cleaned &&
+      !afterSort &&
+      this.options.removeBlankRows &&
+      (await this.removeEmptyRows(rows, serialIndex))
+    )
+      return this.writeStatuses(reports, false, true)
     const requests: unknown[] = []
     if (outputIndex >= tab.properties.gridProperties.columnCount)
       requests.push({
@@ -288,6 +378,15 @@ export class Workbook {
           length: outputIndex + 1 - tab.properties.gridProperties.columnCount,
         },
       })
+    requests.push(
+      ...statusColorRequests(
+        sheetId,
+        this.indexes,
+        outputIndex,
+        !!this.options.colorSyncStatus,
+        tab.conditionalFormats
+      )
+    )
     const known = new Map(
       reports.map((report) => [JSON.stringify(report.values), report.message])
     )

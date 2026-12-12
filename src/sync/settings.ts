@@ -51,6 +51,8 @@ interface Stored {
   sheetId?: number
   locationId?: string
   currencyCode?: string
+  removeBlankRows?: boolean
+  colorSyncStatus?: boolean
   sortBySku?: boolean
   twoWay?: boolean
   automatic?: boolean
@@ -132,6 +134,8 @@ export async function runtime(scope: MedusaContainer) {
     sheetId: saved.sheetId ?? 0,
     locationId: saved.locationId ?? "",
     currencyCode: saved.currencyCode ?? "inr",
+    removeBlankRows: saved.removeBlankRows === true,
+    colorSyncStatus: saved.colorSyncStatus === true,
     sortBySku: saved.sortBySku === true,
     twoWay: saved.twoWay ?? true,
     automatic: saved.automatic ?? true,
@@ -203,6 +207,8 @@ export async function readSettings(scope: MedusaContainer) {
     sheetId: config.sheetId,
     locationId: config.locationId,
     currencyCode: config.currencyCode,
+    removeBlankRows: config.removeBlankRows,
+    colorSyncStatus: config.colorSyncStatus,
     sortBySku: config.sortBySku,
     twoWay: config.twoWay,
     automatic: config.automatic,
@@ -297,6 +303,10 @@ async function syncInput(
   if (
     !locationId ||
     !/^[a-z]{3}$/.test(currencyCode) ||
+    (input.removeBlankRows !== undefined &&
+      typeof input.removeBlankRows !== "boolean") ||
+    (input.colorSyncStatus !== undefined &&
+      typeof input.colorSyncStatus !== "boolean") ||
     (input.sortBySku !== undefined && typeof input.sortBySku !== "boolean") ||
     typeof input.twoWay !== "boolean" ||
     typeof input.automatic !== "boolean"
@@ -326,6 +336,12 @@ async function syncInput(
     ...(columns ? { columns } : {}),
     locationId,
     currencyCode,
+    ...(typeof input.removeBlankRows === "boolean"
+      ? { removeBlankRows: input.removeBlankRows }
+      : {}),
+    ...(typeof input.colorSyncStatus === "boolean"
+      ? { colorSyncStatus: input.colorSyncStatus }
+      : {}),
     ...(typeof input.sortBySku === "boolean"
       ? { sortBySku: input.sortBySku }
       : {}),

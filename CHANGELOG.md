@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.10
+
+Add optional blank row cleanup before sorting and numbering. [Release and upgrade notes](docs/releases/0.0.10.md)
+
 ## 0.0.9
 
 Add optional serial numbers after SKU sorting. [Release and upgrade notes](docs/releases/0.0.9.md)

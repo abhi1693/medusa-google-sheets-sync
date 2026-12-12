@@ -131,6 +131,13 @@ exports.default = async function verify({ container }) {
                 (b.values[1]?.userEnteredValue?.numberValue ?? 0) -
                 (a.values[1]?.userEnteredValue?.numberValue ?? 0)
             )
+        if (r.deleteDimension) {
+          const { sheetId, dimension, startIndex, endIndex } =
+            r.deleteDimension.range
+          assert.equal(dimension, "ROWS")
+          assert.ok(startIndex >= 1)
+          sheets.get(sheetId).splice(startIndex, endIndex - startIndex)
+        }
         if (r.insertDimension) {
           const { sheetId, startIndex, endIndex } = r.insertDimension.range
           sheets.get(sheetId).splice(
@@ -961,6 +968,8 @@ exports.default = async function verify({ container }) {
     ...mapped,
     revision: initialSettings.revision,
     sortBySku: true,
+    removeBlankRows: true,
+    colorSyncStatus: true,
     serialColumn: "A",
     selectedSerialHeader: "Sr No",
   })
@@ -976,6 +985,8 @@ exports.default = async function verify({ container }) {
       ),
   ]
   assert.notDeepEqual(sorted, before)
+  sheets.get(0).splice(2, 0, { values: [] }, { values: [textCell("20")] })
+  sheets.get(0).push({ values: [textCell("100")] })
   const runsBeforeSort = (await executions()).length
   await synchronize(container, "reconcile")
   sorted.slice(1).forEach((r, i) => {
@@ -987,6 +998,8 @@ exports.default = async function verify({ container }) {
     header: "Sr No",
   })
   await synchronize(container, "reconcile")
+  assert.equal((await readSettings(container)).removeBlankRows, true)
+  assert.equal((await readSettings(container)).colorSyncStatus, true)
   const blank = { values: [textCell("99"), {}, textCell("Keep this note")] }
   sheets.get(0).push(blank)
   await synchronize(container, "reconcile")

@@ -22,6 +22,8 @@ interface Stored {
     sheetId?: number;
     locationId?: string;
     currencyCode?: string;
+    removeBlankRows?: boolean;
+    colorSyncStatus?: boolean;
     sortBySku?: boolean;
     twoWay?: boolean;
     automatic?: boolean;
@@ -62,6 +64,8 @@ export declare function readSettings(scope: MedusaContainer): Promise<{
     sheetId: number;
     locationId: string;
     currencyCode: string;
+    removeBlankRows: boolean | undefined;
+    colorSyncStatus: boolean | undefined;
     sortBySku: boolean | undefined;
     twoWay: boolean;
     automatic: boolean;

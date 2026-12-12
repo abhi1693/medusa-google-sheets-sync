@@ -34,6 +34,8 @@ export interface Settings {
   verifiedAt: string | null
   locationId: string
   currencyCode: string
+  removeBlankRows: boolean
+  colorSyncStatus: boolean
   sortBySku: boolean
   twoWay: boolean
   automatic: boolean
@@ -69,6 +71,8 @@ function draftOf(settings: Settings) {
     serviceAccountJson: "",
     locationId: settings.locationId,
     currencyCode: settings.currencyCode.toUpperCase(),
+    removeBlankRows: settings.removeBlankRows,
+    colorSyncStatus: settings.colorSyncStatus,
     sortBySku: settings.sortBySku,
     twoWay: settings.twoWay,
     automatic: settings.automatic,
@@ -247,6 +251,8 @@ export function SettingsPanel({
             : {}),
           currencyCode: draft.currencyCode,
           automatic: draft.automatic,
+          removeBlankRows: draft.removeBlankRows,
+          colorSyncStatus: draft.colorSyncStatus,
           sortBySku: draft.sortBySku,
           twoWay: draft.twoWay,
         }
@@ -383,6 +389,12 @@ export function SettingsPanel({
             </Row>
             <Row label="Row order">
               {settings.sortBySku ? "SKU (A–Z)" : "Keep sheet order"}
+            </Row>
+            <Row label="Blank rows">
+              {settings.removeBlankRows ? "Remove" : "Keep"}
+            </Row>
+            <Row label="Sync colors">
+              {settings.colorSyncStatus ? "Enabled" : "Off"}
             </Row>
             <Row label="Direction">
               {settings.twoWay ? "Two-way" : "Sheet to Store"}
@@ -600,6 +612,44 @@ export function SettingsPanel({
                           After each sync, sort complete rows by the mapped SKU
                           column. The header stays in place. Map a serial number
                           column below to renumber the sorted rows.
+                        </Text>
+                      </div>
+                      <div>
+                        <div className="flex justify-between gap-3">
+                          <Label htmlFor="sheets-remove-blanks">
+                            Remove blank rows
+                          </Label>
+                          <Switch
+                            id="sheets-remove-blanks"
+                            checked={draft.removeBlankRows}
+                            onCheckedChange={(removeBlankRows) =>
+                              update({ removeBlankRows })
+                            }
+                          />
+                        </div>
+                        <Text size="small" className="mt-1 text-ui-fg-subtle">
+                          Delete empty rows in the data and rows containing only
+                          a mapped serial number. Keep rows with notes or
+                          formulas.
+                        </Text>
+                      </div>
+                      <div>
+                        <div className="flex justify-between gap-3">
+                          <Label htmlFor="sheets-colors">
+                            Color cells by sync status
+                          </Label>
+                          <Switch
+                            id="sheets-colors"
+                            checked={draft.colorSyncStatus}
+                            onCheckedChange={(colorSyncStatus) =>
+                              update({ colorSyncStatus })
+                            }
+                          />
+                        </div>
+                        <Text size="small" className="mt-1 text-ui-fg-subtle">
+                          Color price, quantity and sync status separately.
+                          Green means synced, red means failed, and amber means
+                          pending, different or partially synced.
                         </Text>
                       </div>
                       <div>

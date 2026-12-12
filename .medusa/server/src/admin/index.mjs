@@ -35,6 +35,8 @@ function draftOf(settings) {
     serviceAccountJson: "",
     locationId: settings.locationId,
     currencyCode: settings.currencyCode.toUpperCase(),
+    removeBlankRows: settings.removeBlankRows,
+    colorSyncStatus: settings.colorSyncStatus,
     sortBySku: settings.sortBySku,
     twoWay: settings.twoWay,
     automatic: settings.automatic
@@ -164,6 +166,8 @@ function SettingsPanel({
       } : {},
       currencyCode: draft.currencyCode,
       automatic: draft.automatic,
+      removeBlankRows: draft.removeBlankRows,
+      colorSyncStatus: draft.colorSyncStatus,
       sortBySku: draft.sortBySku,
       twoWay: draft.twoWay
     };
@@ -264,6 +268,8 @@ function SettingsPanel({
     ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx(Row, { label: "Automatic sync", children: settings.automatic ? "Enabled" : "Paused" }),
       /* @__PURE__ */ jsx(Row, { label: "Row order", children: settings.sortBySku ? "SKU (A–Z)" : "Keep sheet order" }),
+      /* @__PURE__ */ jsx(Row, { label: "Blank rows", children: settings.removeBlankRows ? "Remove" : "Keep" }),
+      /* @__PURE__ */ jsx(Row, { label: "Sync colors", children: settings.colorSyncStatus ? "Enabled" : "Off" }),
       /* @__PURE__ */ jsx(Row, { label: "Direction", children: settings.twoWay ? "Two-way" : "Sheet to Store" }),
       /* @__PURE__ */ jsx(Row, { label: "Stock location", children: location }),
       /* @__PURE__ */ jsx(Row, { label: "Price currency", children: settings.currencyCode.toUpperCase() }),
@@ -434,6 +440,34 @@ function SettingsPanel({
                             )
                           ] }),
                           /* @__PURE__ */ jsx(Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "After each sync, sort complete rows by the mapped SKU column. The header stays in place. Map a serial number column below to renumber the sorted rows." })
+                        ] }),
+                        /* @__PURE__ */ jsxs("div", { children: [
+                          /* @__PURE__ */ jsxs("div", { className: "flex justify-between gap-3", children: [
+                            /* @__PURE__ */ jsx(Label, { htmlFor: "sheets-remove-blanks", children: "Remove blank rows" }),
+                            /* @__PURE__ */ jsx(
+                              Switch,
+                              {
+                                id: "sheets-remove-blanks",
+                                checked: draft.removeBlankRows,
+                                onCheckedChange: (removeBlankRows) => update({ removeBlankRows })
+                              }
+                            )
+                          ] }),
+                          /* @__PURE__ */ jsx(Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "Delete empty rows in the data and rows containing only a mapped serial number. Keep rows with notes or formulas." })
+                        ] }),
+                        /* @__PURE__ */ jsxs("div", { children: [
+                          /* @__PURE__ */ jsxs("div", { className: "flex justify-between gap-3", children: [
+                            /* @__PURE__ */ jsx(Label, { htmlFor: "sheets-colors", children: "Color cells by sync status" }),
+                            /* @__PURE__ */ jsx(
+                              Switch,
+                              {
+                                id: "sheets-colors",
+                                checked: draft.colorSyncStatus,
+                                onCheckedChange: (colorSyncStatus) => update({ colorSyncStatus })
+                              }
+                            )
+                          ] }),
+                          /* @__PURE__ */ jsx(Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "Color price, quantity and sync status separately. Green means synced, red means failed, and amber means pending, different or partially synced." })
                         ] }),
                         /* @__PURE__ */ jsxs("div", { children: [
                           /* @__PURE__ */ jsx(Label, { htmlFor: "sheets-mode", children: "Sync direction" }),

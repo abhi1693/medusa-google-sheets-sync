@@ -14,6 +14,8 @@ export interface SyncSettings {
     locationId: string;
     currencyDigits?: number;
     currencyCode: string;
+    removeBlankRows?: boolean;
+    colorSyncStatus?: boolean;
     sortBySku?: boolean;
     twoWay: boolean;
     automatic: boolean;

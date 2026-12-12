@@ -824,3 +824,76 @@ test("fresh edits run separately from due transient retries", async () => {
     ["price", 234],
   ])
 })
+test("cleanup preserves notes, formulas, zero values and a concurrent edit in the backup", async () => {
+  const {
+    Workbook,
+    WorkbookUnavailable,
+  } = require("../.medusa/server/src/sync/google")
+  const book = Object.create(Workbook.prototype)
+  book.options = { sheetId: 5 }
+  const rows = [
+    {},
+    { values: [{ note: "keep" }] },
+    {},
+    { values: [{ userEnteredValue: { numberValue: 4 } }] },
+    { values: [{}, { userEnteredValue: { formulaValue: '=""' } }] },
+    {},
+    { values: [{}, { userEnteredValue: { numberValue: 0 } }] },
+    {},
+  ]
+  let copy
+  book.post = async (method, { requests }) => {
+    assert.equal(method, "batchUpdate")
+    copy = requests[0].duplicateSheet
+    assert.deepEqual(
+      requests
+        .slice(1)
+        .map((r) => r.deleteDimension.range)
+        .map((r) => [r.startIndex, r.endIndex]),
+      [
+        [5, 6],
+        [2, 4],
+      ]
+    )
+  }
+  book.outputTab = async (id) => {
+    assert.equal(id, copy.newSheetId)
+    rows[2] = { values: [{ note: "typed while syncing" }] }
+    return {
+      properties: { title: copy.newSheetName },
+      data: [{ rowData: rows }],
+    }
+  }
+  book.removeBackup = async () => assert.fail("must retain concurrent edits")
+  await assert.rejects(book.removeEmptyRows(rows, 0), WorkbookUnavailable)
+})
+test("color rules follow mapped fields and preserve unrelated formatting when removed", () => {
+  const {
+    statusColorRequests,
+  } = require("../.medusa/server/src/sync/status-colors")
+  const merchant = {
+    booleanRule: { condition: { values: [{ userEnteredValue: "=TRUE" }] } },
+  }
+  const configure = (enabled, current, status = 6) =>
+    statusColorRequests(5, [1, 3, 4], status, enabled, current)
+  assert.deepEqual(configure(false, [merchant]), [])
+  const rules = configure(true, [merchant]).map(
+    (req) => req.addConditionalFormatRule.rule
+  )
+  assert.deepEqual(
+    rules.map((r) => r.ranges[0].startColumnIndex),
+    [3, 3, 3, 4, 4, 4, 6, 6, 6]
+  )
+  const formula = (i) =>
+    rules[i].booleanRule.condition.values[0].userEnteredValue
+  assert.match(formula(2), /LEN\(\$D2\).*\$G2.*Price synced/)
+  assert.match(formula(3), /LEN\(\$E2\).*\$G2.*Quantity failed/)
+  assert.match(formula(6), /failed.*synced/)
+  assert.deepEqual(configure(true, [...rules, merchant]), [])
+  const remove = configure(false, [merchant, ...rules])
+  assert.deepEqual(
+    remove.map((r) => r.deleteConditionalFormatRule.index),
+    [9, 8, 7, 6, 5, 4, 3, 2, 1]
+  )
+  assert.equal(configure(true, rules, 27).length, 18)
+})
