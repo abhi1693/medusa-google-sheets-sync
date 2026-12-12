@@ -10,6 +10,7 @@ export interface SyncOptions {
 }
 
 export interface SyncSettings {
+  serialColumn?: WorksheetColumn | null
   statusColumn?: WorksheetColumn | null
   columnHeaders?: SheetColumns
   columns?: SheetColumns

@@ -938,10 +938,31 @@ exports.default = async function verify({ container }) {
   assert.deepEqual(layout(), before)
   const initialSettings = await readSettings(container)
   assert.equal(initialSettings.sortBySku, false)
+  assert.equal(initialSettings.serialColumn, null)
+  await assert.rejects(
+    changeSettings(container, {
+      ...mapped,
+      revision: initialSettings.revision,
+      serialColumn: "B",
+      selectedSerialHeader: "SKU",
+    }),
+    /different column for serial/
+  )
+  await assert.rejects(
+    changeSettings(container, {
+      ...mapped,
+      revision: initialSettings.revision,
+      serialColumn: "A",
+      selectedSerialHeader: "Old",
+    }),
+    /serial number header changed/
+  )
   await changeSettings(container, {
     ...mapped,
     revision: initialSettings.revision,
     sortBySku: true,
+    serialColumn: "A",
+    selectedSerialHeader: "Sr No",
   })
   assert.equal((await readSettings(container)).sortBySku, true)
   const sorted = [
@@ -957,8 +978,21 @@ exports.default = async function verify({ container }) {
   assert.notDeepEqual(sorted, before)
   const runsBeforeSort = (await executions()).length
   await synchronize(container, "reconcile")
+  sorted.slice(1).forEach((r, i) => {
+    r[0] = { userEnteredValue: { numberValue: i + 1 } }
+  })
   assert.deepEqual(layout(), sorted)
+  assert.deepEqual((await readSettings(container)).serialColumn, {
+    letter: "A",
+    header: "Sr No",
+  })
   await synchronize(container, "reconcile")
+  const blank = { values: [textCell("99"), {}, textCell("Keep this note")] }
+  sheets.get(0).push(blank)
+  await synchronize(container, "reconcile")
+  assert.equal(blank.values[0].userEnteredValue, undefined)
+  assert.equal(blank.values[2].userEnteredValue.stringValue, "Keep this note")
+  sheets.get(0).pop()
   assert.equal((await executions()).length, runsBeforeSort)
   console.log(
     "PASS optional whole-row SKU sorting preserves merchant columns and creates no store edits."

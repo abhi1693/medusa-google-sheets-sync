@@ -7,7 +7,7 @@ export declare class Workbook {
     private options;
     private indexes;
     private auth;
-    constructor(options: Pick<ResolvedOptions, "spreadsheetId" | "sheetId" | "headers" | "columns" | "statusColumn" | "sortBySku">, credentials: GoogleCredential);
+    constructor(options: Pick<ResolvedOptions, "spreadsheetId" | "sheetId" | "headers" | "columns" | "serialColumn" | "statusColumn" | "sortBySku">, credentials: GoogleCredential);
     checkActive(): Promise<void>;
     verifyAccess(): Promise<string>;
     private post;
@@ -26,7 +26,7 @@ export declare class Workbook {
         rows: number;
         title: string;
     }>;
-    writeStatuses(reports: RowReport[]): Promise<void>;
+    writeStatuses(reports: RowReport[], afterSort?: boolean): Promise<void>;
     hasBackup(id: number): Promise<boolean>;
     cancelBatch(plan: Backup): Promise<boolean>;
     export(plan: ExportPlan, gridRows: number, grid: unknown[][]): Promise<void>;

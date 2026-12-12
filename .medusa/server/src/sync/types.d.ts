@@ -5,6 +5,7 @@ export interface SyncOptions {
     authorize: (req: AuthenticatedMedusaRequest, action: "view" | "push" | "pull" | "settings.view" | "settings.manage") => Promise<boolean>;
 }
 export interface SyncSettings {
+    serialColumn?: WorksheetColumn | null;
     statusColumn?: WorksheetColumn | null;
     columnHeaders?: SheetColumns;
     columns?: SheetColumns;

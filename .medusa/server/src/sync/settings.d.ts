@@ -13,6 +13,7 @@ type Credentials = {
     private_key: string;
 };
 interface Stored {
+    serialColumn?: WorksheetColumn | null;
     statusColumn?: WorksheetColumn | null;
     pendingConsent?: string | null;
     columnHeaders?: SheetColumns | null;
@@ -54,6 +55,7 @@ export declare function listWorksheetColumns(scope: MedusaContainer): Promise<{
 }>;
 export declare function readSettings(scope: MedusaContainer): Promise<{
     revision: number;
+    serialColumn: WorksheetColumn | null | undefined;
     statusColumn: WorksheetColumn | null | undefined;
     columns: SheetColumns | undefined;
     spreadsheetId: string;

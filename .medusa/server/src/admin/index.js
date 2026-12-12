@@ -26,6 +26,8 @@ function draftOf(settings) {
   return {
     revision: settings.revision,
     mappingEdited: false,
+    serialEdited: false,
+    serialColumn: settings.serialColumn ?? null,
     statusEdited: false,
     statusColumn: settings.statusColumn ?? null,
     selectedHeaders: settings.headers ?? ["", "", ""],
@@ -155,6 +157,10 @@ function SettingsPanel({
         columns: draft.columns,
         selectedHeaders: draft.selectedHeaders
       } : {},
+      ...draft.serialEdited ? {
+        serialColumn: draft.serialColumn?.letter ?? null,
+        selectedSerialHeader: draft.serialColumn?.header
+      } : {},
       ...draft.statusEdited ? {
         statusColumn: draft.statusColumn?.letter ?? null,
         selectedStatusHeader: draft.statusColumn?.header
@@ -271,6 +277,7 @@ function SettingsPanel({
       ]).map(
         (header, i) => (settings.columns ?? defaultColumns)[i] + " · " + header
       ).join(" / ") }),
+      /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Serial number column", children: settings.serialColumn ? settings.serialColumn.letter + " · " + settings.serialColumn.header : "Not mapped" }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Sync status column", children: settings.statusColumn ? settings.statusColumn.letter + " · " + (settings.statusColumn.header || "Sync status") : "Automatic" }),
       /* @__PURE__ */ jsxRuntime.jsx(Row, { label: "Scheduled check", children: "Every minute" })
     ] }) }),
@@ -429,7 +436,7 @@ function SettingsPanel({
                               }
                             )
                           ] }),
-                          /* @__PURE__ */ jsxRuntime.jsx(ui.Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "After each sync, sort complete rows by the mapped SKU column. The header stays in place. Serial numbers move with their rows." })
+                          /* @__PURE__ */ jsxRuntime.jsx(ui.Text, { size: "small", className: "mt-1 text-ui-fg-subtle", children: "After each sync, sort complete rows by the mapped SKU column. The header stays in place. Map a serial number column below to renumber the sorted rows." })
                         ] }),
                         /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
                           /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-mode", children: "Sync direction" }),
@@ -516,6 +523,44 @@ function SettingsPanel({
                             )
                           ] }, label)),
                           available && !columnError && /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
+                            /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-serial-column", children: "Serial number column (optional)" }),
+                            /* @__PURE__ */ jsxRuntime.jsxs(
+                              ui.Select,
+                              {
+                                value: draft.serialColumn?.letter ?? "none",
+                                onValueChange: (letter) => update({
+                                  serialColumn: available.find(
+                                    (c) => c.letter === letter
+                                  ) ?? null,
+                                  serialEdited: true
+                                }),
+                                children: [
+                                  /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Trigger, { id: "sheets-serial-column", children: /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Value, { placeholder: "Select a worksheet column" }) }),
+                                  /* @__PURE__ */ jsxRuntime.jsxs(ui.Select.Content, { children: [
+                                    /* @__PURE__ */ jsxRuntime.jsx(ui.Select.Item, { value: "none", children: "Not mapped" }),
+                                    available.filter((c) => c.header.trim()).map(({ letter, header }) => /* @__PURE__ */ jsxRuntime.jsx(
+                                      ui.Select.Item,
+                                      {
+                                        value: letter,
+                                        disabled: draft.columns.includes(letter) || draft.statusColumn?.letter === letter,
+                                        children: letter + " · " + header
+                                      },
+                                      letter
+                                    ))
+                                  ] })
+                                ]
+                              }
+                            ),
+                            /* @__PURE__ */ jsxRuntime.jsx(
+                              ui.Text,
+                              {
+                                size: "small",
+                                className: "mt-1 text-ui-fg-subtle",
+                                children: "Sync replaces this column with numbers starting at 1 in sheet order. Rows without a SKU are cleared in this column."
+                              }
+                            )
+                          ] }),
+                          available && !columnError && /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
                             /* @__PURE__ */ jsxRuntime.jsx(ui.Label, { htmlFor: "sheets-status-column", children: "Sync status column" }),
                             /* @__PURE__ */ jsxRuntime.jsxs(
                               ui.Select,
@@ -535,7 +580,7 @@ function SettingsPanel({
                                       ui.Select.Item,
                                       {
                                         value: letter,
-                                        disabled: draft.columns.includes(letter),
+                                        disabled: draft.columns.includes(letter) || draft.serialColumn?.letter === letter,
                                         children: letter + " · " + (header || "Blank header")
                                       },
                                       letter

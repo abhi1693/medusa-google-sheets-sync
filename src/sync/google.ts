@@ -39,6 +39,7 @@ export class Workbook {
       | "sheetId"
       | "headers"
       | "columns"
+      | "serialColumn"
       | "statusColumn"
       | "sortBySku"
     >,
@@ -211,7 +212,7 @@ export class Workbook {
       title: tab.properties.title,
     }
   }
-  async writeStatuses(reports: RowReport[]) {
+  async writeStatuses(reports: RowReport[], afterSort = false): Promise<void> {
     const sheetId = this.options.sheetId
     const { sheets } = await this.post<{ sheets: GoogleTab[] }>(
       "getByDataFilter?fields=sheets(properties(sheetId,gridProperties),data(rowData(values(userEnteredValue,effectiveFormat(numberFormat(type))))))",
@@ -265,6 +266,19 @@ export class Workbook {
           ),
         Math.max(...this.indexes) + 1
       )
+    const serial = this.options.serialColumn
+    const serialIndex = serial ? columnIndex(serial.letter) : undefined
+    if (
+      serial &&
+      serialIndex !== undefined &&
+      (!serial.header.trim() ||
+        header[serialIndex]?.userEnteredValue?.stringValue !== serial.header ||
+        this.indexes.includes(serialIndex) ||
+        serialIndex === outputIndex)
+    )
+      throw new WorkbookUnavailable(
+        "The mapped serial number column changed. Refresh the columns and select it again."
+      )
     const requests: unknown[] = []
     if (outputIndex >= tab.properties.gridProperties.columnCount)
       requests.push({
@@ -297,7 +311,8 @@ export class Workbook {
     }
     // Sort last so every status uses the row positions just read. Omitting
     // column bounds keeps all merchant cells attached to the same SKU.
-    if (this.options.sortBySku) {
+    let sorting = false
+    if (!afterSort && this.options.sortBySku) {
       const dimensionIndex = this.indexes[0]
       const keys = rows
         .slice(1)
@@ -314,6 +329,7 @@ export class Workbook {
             (!keys[i - 1] || order.compare(keys[i - 1], key) > 0)
         )
       ) {
+        sorting = true
         requests.push({
           sortRange: {
             range: { sheetId, startRowIndex: 1, endRowIndex: rows.length },
@@ -322,7 +338,30 @@ export class Workbook {
         })
       }
     }
+    if (serialIndex !== undefined && !sorting) {
+      let count = 0
+      for (let rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+        const values = rows[rowIndex].values
+        const sku = values?.[this.indexes[0]]?.userEnteredValue
+        const next =
+          sku?.stringValue?.trim() || sku?.numberValue !== undefined
+            ? ++count
+            : null
+        const current = values?.[serialIndex]?.userEnteredValue
+        if (next === null ? !current : current?.numberValue === next) continue
+        requests.push({
+          updateCells: {
+            start: { sheetId, rowIndex, columnIndex: serialIndex },
+            rows: [sheetRow([next])],
+            fields: "userEnteredValue",
+          },
+        })
+      }
+    }
     if (requests.length) await this.post("batchUpdate", { requests })
+    // Google determines the final ordering, including blanks and ties.
+    if (sorting && serialIndex !== undefined)
+      await this.writeStatuses(reports, true)
   }
   async hasBackup(id: number) {
     const response = await this.auth.request<{ sheets: GoogleTab[] }>({

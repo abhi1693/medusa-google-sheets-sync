@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { sdk } from "../lib/client"
 
 export interface Settings {
+  serialColumn?: WorksheetColumn | null
   statusColumn?: WorksheetColumn | null
   columns: SheetColumns
   revision: number
@@ -56,6 +57,8 @@ function draftOf(settings: Settings) {
   return {
     revision: settings.revision,
     mappingEdited: false,
+    serialEdited: false,
+    serialColumn: settings.serialColumn ?? null,
     statusEdited: false,
     statusColumn: settings.statusColumn ?? null,
     selectedHeaders: settings.headers ?? ["", "", ""],
@@ -230,6 +233,12 @@ export function SettingsPanel({
                 selectedHeaders: draft.selectedHeaders,
               }
             : {}),
+          ...(draft.serialEdited
+            ? {
+                serialColumn: draft.serialColumn?.letter ?? null,
+                selectedSerialHeader: draft.serialColumn?.header,
+              }
+            : {}),
           ...(draft.statusEdited
             ? {
                 statusColumn: draft.statusColumn?.letter ?? null,
@@ -395,6 +404,13 @@ export function SettingsPanel({
                     (settings.columns ?? defaultColumns)[i] + " · " + header
                 )
                 .join(" / ")}
+            </Row>
+            <Row label="Serial number column">
+              {settings.serialColumn
+                ? settings.serialColumn.letter +
+                  " · " +
+                  settings.serialColumn.header
+                : "Not mapped"}
             </Row>
             <Row label="Sync status column">
               {settings.statusColumn
@@ -582,8 +598,8 @@ export function SettingsPanel({
                         </div>
                         <Text size="small" className="mt-1 text-ui-fg-subtle">
                           After each sync, sort complete rows by the mapped SKU
-                          column. The header stays in place. Serial numbers move
-                          with their rows.
+                          column. The header stays in place. Map a serial number
+                          column below to renumber the sorted rows.
                         </Text>
                       </div>
                       <div>
@@ -704,6 +720,56 @@ export function SettingsPanel({
                         )}
                         {available && !columnError && (
                           <div>
+                            <Label htmlFor="sheets-serial-column">
+                              Serial number column (optional)
+                            </Label>
+                            <Select
+                              value={draft.serialColumn?.letter ?? "none"}
+                              onValueChange={(letter) =>
+                                update({
+                                  serialColumn:
+                                    available.find(
+                                      (c) => c.letter === letter
+                                    ) ?? null,
+                                  serialEdited: true,
+                                })
+                              }
+                            >
+                              <Select.Trigger id="sheets-serial-column">
+                                <Select.Value placeholder="Select a worksheet column" />
+                              </Select.Trigger>
+                              <Select.Content>
+                                <Select.Item value="none">
+                                  Not mapped
+                                </Select.Item>
+                                {available
+                                  .filter((c) => c.header.trim())
+                                  .map(({ letter, header }) => (
+                                    <Select.Item
+                                      key={letter}
+                                      value={letter}
+                                      disabled={
+                                        draft.columns.includes(letter) ||
+                                        draft.statusColumn?.letter === letter
+                                      }
+                                    >
+                                      {letter + " · " + header}
+                                    </Select.Item>
+                                  ))}
+                              </Select.Content>
+                            </Select>
+                            <Text
+                              size="small"
+                              className="mt-1 text-ui-fg-subtle"
+                            >
+                              Sync replaces this column with numbers starting at
+                              1 in sheet order. Rows without a SKU are cleared
+                              in this column.
+                            </Text>
+                          </div>
+                        )}
+                        {available && !columnError && (
+                          <div>
                             <Label htmlFor="sheets-status-column">
                               Sync status column
                             </Label>
@@ -730,7 +796,10 @@ export function SettingsPanel({
                                   <Select.Item
                                     key={letter}
                                     value={letter}
-                                    disabled={draft.columns.includes(letter)}
+                                    disabled={
+                                      draft.columns.includes(letter) ||
+                                      draft.serialColumn?.letter === letter
+                                    }
                                   >
                                     {letter +
                                       " · " +

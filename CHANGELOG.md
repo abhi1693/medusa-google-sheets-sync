@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.9
+
+Add optional serial numbers after SKU sorting. [Release and upgrade notes](docs/releases/0.0.9.md)
+
 ## 0.0.8
 
 Add optional whole-row SKU sorting and include live variant inventory lookup. [Release and upgrade notes](docs/releases/0.0.8.md)

@@ -42,6 +42,7 @@ export class SettingsError extends Error {
 }
 type Credentials = { client_email: string; private_key: string }
 interface Stored {
+  serialColumn?: WorksheetColumn | null
   statusColumn?: WorksheetColumn | null
   pendingConsent?: string | null
   columnHeaders?: SheetColumns | null
@@ -123,6 +124,7 @@ export async function runtime(scope: MedusaContainer) {
   const [record] = await service.listSheetSyncConfigurations({ id: "default" })
   const saved = (record?.data || {}) as Stored
   const config: SyncSettings = {
+    serialColumn: saved.serialColumn ?? null,
     statusColumn: saved.statusColumn ?? null,
     columns: saved.columns ?? defaultColumns,
     columnHeaders: saved.columnHeaders ?? undefined,
@@ -194,6 +196,7 @@ export async function readSettings(scope: MedusaContainer) {
   ])
   return {
     revision,
+    serialColumn: config.serialColumn,
     statusColumn: config.statusColumn,
     columns: config.columns,
     spreadsheetId: config.spreadsheetId,
@@ -468,12 +471,16 @@ export async function changeSettings(
       bindingId({ ...state.config, ...edits }) !== bindingId(state.config)
     const statusEdited =
       input.section === "sync" && input.statusColumn !== undefined
-    const mappingChanged = !!edits.columns || statusEdited
+    const serialEdited =
+      input.section === "sync" && input.serialColumn !== undefined
+    const mappingChanged = !!edits.columns || statusEdited || serialEdited
     if (
       saved.spreadsheetId !== state.config.spreadsheetId ||
       saved.sheetId !== state.saved.sheetId
-    )
+    ) {
       saved.statusColumn = null
+      saved.serialColumn = null
+    }
     if (destinationChanged) saved.columnHeaders = null
     if (destinationChanged || mappingChanged) {
       const [row] = await state.service.listSheetSyncStates({ id: state.id })
@@ -517,6 +524,35 @@ export async function changeSettings(
       )
         throw new SettingsError(
           "Choose a different column for Sync status.",
+          422
+        )
+      if (serialEdited && options) {
+        if (input.serialColumn === null) saved.serialColumn = null
+        else {
+          const found = options.columns.find(
+            (c) => c.letter === input.serialColumn
+          )
+          if (
+            !found?.header.trim() ||
+            found.header !== input.selectedSerialHeader
+          )
+            throw new SettingsError(
+              "The serial number header changed. Refresh the columns and select it again.",
+              409
+            )
+          saved.serialColumn = found
+        }
+      }
+      if (
+        mappingChanged &&
+        saved.serialColumn &&
+        (saved.serialColumn.letter === saved.statusColumn?.letter ||
+          (edits.columns ?? state.config.columns ?? defaultColumns).includes(
+            saved.serialColumn.letter
+          ))
+      )
+        throw new SettingsError(
+          "Choose a different column for serial numbers.",
           422
         )
       if (edits.columns && options) {
