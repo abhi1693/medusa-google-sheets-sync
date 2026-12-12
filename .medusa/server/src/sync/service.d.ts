@@ -48,4 +48,10 @@ export declare function adminStatus(req: AuthenticatedMedusaRequest): Promise<{
 export declare function synchronize(scope: MedusaContainer, direction: "push" | "pull" | "reconcile" | "store-event", level?: {
     id: string;
     qty: number;
-}, cancelExport?: string): Promise<void>;
+}, cancelExport?: string, trigger?: {
+    notificationId?: string;
+    retryPrice?: {
+        sku: string;
+        value: number;
+    };
+}): Promise<void>;

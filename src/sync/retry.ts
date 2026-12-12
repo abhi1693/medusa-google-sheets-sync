@@ -11,26 +11,6 @@ const transient = new Map([
   ["EAI_AGAIN", "Temporary network lookup failure"],
   ["57P03", "Database unavailable"],
 ])
-const legacyInterrupted =
-  "Interrupted store write. Verify the native value before submitting a new edit."
-export function retryTime(issue: Issue, creating: boolean) {
-  if (issue.retryAt !== undefined) return issue.retryAt
-  // 0.0.4 saved this generic message when the scheduled job could not
-  // open a transaction. Recheck the same edit once against its baseline.
-  if (
-    issue.message ===
-      "Store write failed. Check the worker logs and verify the store value." &&
-    (issue.attempts ?? 1) < 4
-  )
-    return 0
-  if (
-    !issue.attempts &&
-    (issue.message === legacyInterrupted ||
-      (creating &&
-        issue.message === "Base price mapping is missing or changed."))
-  )
-    return 0
-}
 export function interrupted(
   edit: Intent,
   reason = "Interrupted store write"

@@ -130,3 +130,14 @@ export type SyncResult = {
         message: string;
     }[];
 };
+export type SyncSteps = {
+    prices: () => Promise<SyncResult>;
+    quantities: () => Promise<SyncResult>;
+    saveChanges: () => Promise<{
+        patched: number;
+        added: number;
+    }>;
+    report: () => Promise<{
+        issues: number;
+    }>;
+};

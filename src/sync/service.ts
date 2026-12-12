@@ -52,7 +52,11 @@ export async function synchronize(
   scope: MedusaContainer,
   direction: "push" | "pull" | "reconcile" | "store-event",
   level?: { id: string; qty: number },
-  cancelExport?: string
+  cancelExport?: string,
+  trigger?: {
+    notificationId?: string
+    retryPrice?: { sku: string; value: number }
+  }
 ) {
   return locked(scope, async () => {
     const { service, config, id, credentials } = await runtime(scope)
@@ -151,7 +155,14 @@ export async function synchronize(
           }
         },
         catalog: () => catalog(scope, config),
-        batch: runChanges.bind(null, scope),
+        notificationId: trigger?.notificationId,
+        retryPrice: trigger?.retryPrice,
+        scheduled: direction === "reconcile" && !trigger?.notificationId,
+        batch: runChanges.bind(
+          null,
+          scope,
+          trigger?.notificationId ?? direction
+        ),
         apply: applyValue.bind(null, scope, resolved),
         checkpoint: journal.checkpoint,
         save,

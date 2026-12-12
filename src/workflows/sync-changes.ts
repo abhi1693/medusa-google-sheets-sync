@@ -6,24 +6,37 @@ import {
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import type { MedusaContainer } from "@medusajs/framework/types"
-import type { SyncChange, SyncResult } from "../sync/types"
+import type { SyncChange, SyncSteps } from "../sync/types"
 
-// Only the locked sync can authorize a batch. The generic Admin workflow run
-// endpoint must never be able to supply arbitrary product or inventory writes.
-// Keep the workbook, credentials and journal in the synchronous caller's scope.
-const authorized = new AsyncLocalStorage<{
-  execute?: () => Promise<SyncResult>
-}>()
-const applyChanges = createStep(
-  "apply-google-sheets-changes",
-  async (input: { changes: SyncChange[] }) => {
-    const batch = authorized.getStore()
-    if (!batch?.execute || !input.changes.length)
-      throw Error("Start a sync from Google Sheets settings.")
-    const execute = batch.execute
-    delete batch.execute
-    return new StepResponse(await execute())
-  }
+// Only the locked sync authorizes work. Never accept a write via Admin's
+// generic workflow endpoint or serialize credentials into execution history.
+const authorized = new AsyncLocalStorage<Partial<SyncSteps>>()
+function consume<K extends keyof SyncSteps>(key: K): SyncSteps[K] {
+  const batch = authorized.getStore()
+  const work = batch?.[key]
+  if (!batch || !work) throw Error("Start a sync from Google Sheets settings.")
+  delete batch[key]
+  return work
+}
+type Input = { trigger: string; changes: SyncChange[] }
+const prices = createStep(
+  "sync-base-prices",
+  async (_: Input) => new StepResponse(await consume("prices")())
+)
+const stock = createStep(
+  "sync-stock-quantities",
+  async (_: Awaited<ReturnType<SyncSteps["prices"]>>) =>
+    new StepResponse(await consume("quantities")())
+)
+const save = createStep(
+  "save-sync-and-patch-sheet",
+  async (_: Awaited<ReturnType<SyncSteps["quantities"]>>) =>
+    new StepResponse(await consume("saveChanges")())
+)
+const report = createStep(
+  "report-sheet-sync-status",
+  async (_: Awaited<ReturnType<SyncSteps["saveChanges"]>>) =>
+    new StepResponse(await consume("report")())
 )
 export const syncChangesWorkflow = createWorkflow(
   {
@@ -31,16 +44,21 @@ export const syncChangesWorkflow = createWorkflow(
     store: true,
     retentionTime: 7 * 24 * 60 * 60,
   },
-  (input: { changes: SyncChange[] }) =>
-    new WorkflowResponse(applyChanges(input))
+  (input: Input) => {
+    const priceResult = prices(input)
+    const stockResult = stock(priceResult)
+    const saved = save(stockResult)
+    const status = report(saved)
+    return new WorkflowResponse({ priceResult, stockResult, saved, status })
+  }
 )
-
 export async function runChanges(
   scope: MedusaContainer,
+  trigger: string,
   changes: SyncChange[],
-  execute: () => Promise<SyncResult>
+  steps: SyncSteps
 ) {
-  await authorized.run({ execute }, async () => {
-    await syncChangesWorkflow(scope).run({ input: { changes } })
+  await authorized.run({ ...steps }, async () => {
+    await syncChangesWorkflow(scope).run({ input: { trigger, changes } })
   })
 }

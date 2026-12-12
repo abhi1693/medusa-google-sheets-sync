@@ -65,6 +65,7 @@ function fixture() {
     removeBackup: async (id) => copies.delete(id),
   }
   const ops = {
+    scheduled: true,
     checkpoint: async () => {},
     workbook,
     catalog: async () => [structuredClone(native)],
@@ -492,7 +493,7 @@ test("catalog notifications coalesce by delivery window and recover from an enqu
   assert.notEqual(jobs[0].options.jobId, jobs[1].options.jobId)
 })
 
-test("retry legacy missing price failures once and retain the created ID", async () => {
+test("only an explicit retry can resume the selected held price and retain its ID", async () => {
   for (const message of [
     "Base price mapping is missing or changed.",
     "Interrupted store write. Verify the native value before submitting a new edit.",
@@ -503,12 +504,16 @@ test("retry legacy missing price failures once and retain the created ID", async
     await f.push()
     f.grid()[1][1] = 7250
     f.state.issues = [{ sku: "001", field: "price", value: 7250, message }]
+    await f.pull()
+    assert.deepEqual(f.writes, [])
+    f.ops.retryPrice = { sku: "001", value: 7250 }
     const apply = f.ops.apply
     f.ops.apply = async (b, c, ...args) => {
       c.priceId = f.native.priceId = "new"
       await apply(b, c, ...args)
     }
     await f.pull()
+    delete f.ops.retryPrice
     await f.pull()
     assert.deepEqual(f.writes, [["price", 7250]])
     assert.equal(f.state.baseline[0].priceId, "new")
@@ -555,7 +560,7 @@ test("one workflow contains only changed fields across one or many SKUs", async 
   }
   f.ops.batch = async (changes, execute) => {
     runs.push(changes)
-    await execute()
+    for (const step of Object.values(execute)) await step()
   }
   await f.push()
   await f.pull()
@@ -638,7 +643,7 @@ test("transient failure retries after increasing delays, without repeating quant
   assert.match(f.state.issues[0].message, /limit reached/)
   assert.deepEqual(f.writes, [["qty", 25]])
 })
-test("legacy interrupted fields recover only against unchanged store data", async () => {
+test("legacy interrupted fields stay held until explicitly edited", async () => {
   for (const changed of [false, true]) {
     const f = fixture()
     await f.push()
@@ -656,16 +661,8 @@ test("legacy interrupted fields recover only against unchanged store data", asyn
     }
     await f.pull()
     await f.pull()
-    assert.deepEqual(
-      f.writes,
-      changed
-        ? []
-        : [
-            ["price", 123],
-            ["qty", 25],
-          ]
-    )
-    assert.equal(f.state.issues.length, changed ? 2 : 0)
+    assert.deepEqual(f.writes, [])
+    assert.equal(f.state.issues.length, 2)
   }
 })
 test("catalog explains the exact stock check that blocked a quantity", async () => {
@@ -736,7 +733,7 @@ test("a newer stock version blocks a pending retry even at the original count", 
   assert.match(f.state.issues[0].message, /Inventory changed/)
 })
 
-test("a blocked 0.0.4 job is rechecked once and a new unknown failure stays held", async () => {
+test("a single edited field never replays held writes", async () => {
   const f = fixture()
   await f.push()
   f.grid()[1] = ["001", 234, 11]
@@ -748,19 +745,32 @@ test("a blocked 0.0.4 job is rechecked once and a new unknown failure stays held
     message:
       "Store write failed. Check the worker logs and verify the store value.",
   }))
-  let failures = 0
-  const apply = f.ops.apply
-  f.ops.apply = async (b, c, field, ...args) => {
-    if (field === "price") {
-      failures++
-      throw Error("private")
-    }
-    return apply(b, c, field, ...args)
-  }
   await f.pull()
+  assert.deepEqual(f.writes, [])
+  f.grid()[1][2] = 12
   await f.pull()
-  assert.equal(failures, 1)
-  assert.deepEqual(f.writes, [["qty", 11]])
+  assert.deepEqual(f.writes, [["qty", 12]])
   assert.equal(f.state.issues.length, 1)
-  assert.doesNotMatch(f.state.issues[0].message, /private/)
+})
+test("fresh edits run separately from due transient retries", async () => {
+  const f = fixture()
+  await f.push()
+  f.grid()[1] = ["001", 234, 11]
+  f.state.issues = [
+    {
+      sku: "001",
+      field: "price",
+      value: 234,
+      attempts: 1,
+      retryAt: 0,
+      message: "Timed out.",
+    },
+  ]
+  await f.pull()
+  assert.deepEqual(f.writes, [["qty", 11]])
+  await f.pull()
+  assert.deepEqual(f.writes, [
+    ["qty", 11],
+    ["price", 234],
+  ])
 })

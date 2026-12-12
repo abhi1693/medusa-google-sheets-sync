@@ -64,23 +64,27 @@ export async function nativeTransaction<T>(
   const messageAggregator = new MessageAggregator()
   let result: T
   try {
-    result = await manager.fork().transactional(
-      async (transactionManager) => {
-        const value = await work({
-          transactionManager,
-          eventGroupId,
-          messageAggregator,
-        })
-        await transactionManager.flush()
-        // Native service decorators dispatch immediately available messages.
-        // A caller-owned transaction can also produce events at flush time.
-        for (const messages of Object.values(messageAggregator.getMessages()))
-          await bus.emit(messages, { internal: true })
-        messageAggregator.clearMessages()
-        return value
-      },
-      { isolationLevel: IsolationLevel.REPEATABLE_READ }
-    )
+    // A PostgreSQL advisory lock runs inside the locking module's ambient
+    // transaction. Fork the owner directly or its models resolve as Locking.
+    result = await manager
+      .fork({ disableContextResolution: true })
+      .transactional(
+        async (transactionManager) => {
+          const value = await work({
+            transactionManager,
+            eventGroupId,
+            messageAggregator,
+          })
+          await transactionManager.flush()
+          // Native service decorators dispatch immediately available messages.
+          // A caller-owned transaction can also produce events at flush time.
+          for (const messages of Object.values(messageAggregator.getMessages()))
+            await bus.emit(messages, { internal: true })
+          messageAggregator.clearMessages()
+          return value
+        },
+        { isolationLevel: IsolationLevel.REPEATABLE_READ }
+      )
   } catch (error) {
     await bus.clearGroupedEvents(eventGroupId)
     throw error

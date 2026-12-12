@@ -347,6 +347,25 @@ exports.default = async function verify({ container }) {
   console.log(
     "PASS stored workflow per changed batch and none on unchanged sync."
   )
+  const onEdit = require(
+    path.join(root, ".medusa/server/src/subscribers/google-sheet-edited")
+  ).default
+  const id = "3e029fb6-5493-4ef6-9650-cc700d6ff122"
+  await onEdit({ container, event: { data: { id } } })
+  const notified = (await executions()).filter(
+    (run) => run.context.data.payload.trigger === id
+  )
+  assert.equal(notified.length, 1)
+  assert.deepEqual(notified[0].context.data.payload.changes, [])
+  assert.deepEqual(Object.keys(notified[0].context.data.invoke).sort(), [
+    "report-sheet-sync-status",
+    "save-sync-and-patch-sheet",
+    "sync-base-prices",
+    "sync-stock-quantities",
+  ])
+  console.log(
+    "PASS a no-op notification has one trace with four independent step results."
+  )
   const [prior] = await catalog(container, options)
   const pricing = container.resolve(Modules.PRICING)
   const priceInput = (amount) => ({

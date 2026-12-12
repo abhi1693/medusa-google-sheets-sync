@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.6
+
+Isolate native transactions from advisory locks, separate pending retries and show notification outcomes in four workflow steps. [Release and upgrade notes](docs/releases/0.0.6.md)
+
 ## 0.0.5
 
 Fix native transactions in scheduled syncs. [Release and upgrade notes](docs/releases/0.0.5.md)

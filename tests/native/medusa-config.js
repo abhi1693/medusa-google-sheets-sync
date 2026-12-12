@@ -20,6 +20,24 @@ module.exports = defineConfig({
   },
   modules: [
     {
+      resolve: "@medusajs/medusa/locking",
+      options: {
+        providers: [
+          {
+            resolve: "@medusajs/medusa/locking-postgres",
+            id: "invoice-postgres",
+            is_default: false,
+          },
+          {
+            resolve: "@medusajs/medusa/locking-redis",
+            id: "commerce-redis",
+            is_default: true,
+            options: { redisUrl: "redis://redis:6379" },
+          },
+        ],
+      },
+    },
+    {
       resolve: "@medusajs/medusa/workflow-engine-redis",
       options: { redis: { redisUrl: "redis://redis:6379" } },
     },
@@ -28,6 +46,7 @@ module.exports = defineConfig({
     {
       resolve: "@abhi1693/medusa-google-sheets-sync",
       options: {
+        lockProvider: "invoice-postgres",
         authorize: async () => true,
       },
     },

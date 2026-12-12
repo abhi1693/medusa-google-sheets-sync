@@ -1,6 +1,6 @@
 import { rowReports, type RowReport } from "./row-status"
 import { randomInt, randomUUID } from "node:crypto"
-import { interrupted, retryTime, writeIssue } from "./retry"
+import { interrupted, writeIssue } from "./retry"
 import { Conflict, stockMappingProblem } from "./catalog"
 import {
   digest,
@@ -14,6 +14,7 @@ import type {
   Intent,
   SyncChange,
   SyncResult,
+  SyncSteps,
   CatalogRow,
   Field,
   Receipt,
@@ -35,10 +36,10 @@ export interface Operations {
     | "removeBackup"
     | "cancelBatch"
   >
-  batch?(
-    changes: SyncChange[],
-    execute: () => Promise<SyncResult>
-  ): Promise<void>
+  batch?(changes: SyncChange[], steps: SyncSteps): Promise<void>
+  notificationId?: string
+  scheduled?: boolean
+  retryPrice?: { sku: string; value: number }
   report?(rows: RowReport[]): Promise<void>
   catalog(): Promise<CatalogRow[]>
   apply(
@@ -461,8 +462,17 @@ export async function pull(
         acceptNativeField(before, native, field)
         continue
       }
-      const due = held && retryTime(held, createPrice)
-      if (held && (due === undefined || due > Date.now())) {
+      const selected =
+        ops.retryPrice?.sku === row.sku &&
+        field === "price" &&
+        ops.retryPrice.value === value
+      if (
+        held &&
+        !selected &&
+        (!ops.scheduled ||
+          held.retryAt === undefined ||
+          held.retryAt > Date.now())
+      ) {
         issues.push(held)
         continue
       }
@@ -508,6 +518,40 @@ export async function pull(
       pending.push({ edit, before, native })
     }
   }
+  if (ops.retryPrice) {
+    if (
+      pending.length !== 1 ||
+      pending[0].edit.sku !== ops.retryPrice.sku ||
+      pending[0].edit.field !== "price" ||
+      pending[0].edit.value !== ops.retryPrice.value ||
+      patches.length ||
+      additions.length
+    )
+      throw new Conflict(
+        "The selected price is no longer the only pending edit."
+      )
+  }
+  // A scheduled retry must never piggyback on a new edit.
+  if (
+    pending.some(({ edit }) => edit.attempts === 1) ||
+    patches.length ||
+    additions.length
+  ) {
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const { edit } = pending[i]
+      if (edit.attempts === 1) continue
+      const prior = previous.find(
+        (issue) =>
+          issue.sku === edit.sku &&
+          issue.field === edit.field &&
+          issue.value === edit.value
+      )
+      if (prior) {
+        issues.push(prior)
+        pending.splice(i, 1)
+      }
+    }
+  }
   const changes: SyncChange[] = [
     ...pending.map(({ edit: { sku, field, value } }) => ({
       sku,
@@ -523,9 +567,11 @@ export async function pull(
     })),
     ...additions.map(({ sku }) => ({ sku, target: "append" as const })),
   ]
-  const execute = async (): Promise<SyncResult> => {
+  const applyField = async (target: Field): Promise<SyncResult> => {
+    let applied = 0
     const failed: SyncResult["failed"] = []
     for (const { edit, before, native } of pending) {
+      if (edit.field !== target) continue
       const { sku, field, value } = edit
       state.intent = edit
       await ops.checkpoint(edit)
@@ -556,6 +602,7 @@ export async function pull(
       }
       await ops.checkpoint(receipt)
       if (receipt.applied && receipt.time) {
+        applied++
         state.recent = [
           {
             sku,
@@ -571,6 +618,9 @@ export async function pull(
       }
       state.intent = null
     }
+    return { applied, failed }
+  }
+  const saveChanges = async () => {
     state.issues = issues
     state.lastRead = started
     state.lastError = null
@@ -589,24 +639,39 @@ export async function pull(
     } else {
       await ops.save(state)
     }
-    return { applied: changes.length - failed.length, failed }
+    return { patched: patches.length, added: additions.length }
   }
-  if (changes.length && ops.batch) await ops.batch(changes, execute)
-  else await execute()
-  if (ops.report) {
-    const checked = source.grid.map((row) => [...row])
-    for (const patch of patches)
-      checked[patch.rowIndex][patch.field === "price" ? 1 : 2] = patch.after
-    for (const row of additions) checked.push([row.sku, row.price, row.qty])
-    await ops.report(
-      rowReports(checked, current, [
-        ...issues,
-        ...(state.displacedCells ?? []).map((cell) => ({
-          sku: cell.sku,
-          field: cell.field,
-          message: "Review the concurrent edit in " + cell.backupTitle + ".",
-        })),
-      ])
-    )
+  const report = async () => {
+    if (ops.report) {
+      const checked = source.grid.map((row) => [...row])
+      for (const patch of patches)
+        checked[patch.rowIndex][patch.field === "price" ? 1 : 2] = patch.after
+      for (const row of additions) checked.push([row.sku, row.price, row.qty])
+      await ops.report(
+        rowReports(checked, current, [
+          ...issues,
+          ...(state.displacedCells ?? []).map((cell) => ({
+            sku: cell.sku,
+            field: cell.field,
+            message: "Review the concurrent edit in " + cell.backupTitle + ".",
+          })),
+        ])
+      )
+    }
+    return { issues: issues.length }
+  }
+  const steps = {
+    prices: () => applyField("price"),
+    quantities: () => applyField("qty"),
+    saveChanges,
+    report,
+  }
+  if ((changes.length || ops.notificationId) && ops.batch)
+    await ops.batch(changes, steps)
+  else {
+    await steps.prices()
+    await steps.quantities()
+    await steps.saveChanges()
+    await steps.report()
   }
 }
