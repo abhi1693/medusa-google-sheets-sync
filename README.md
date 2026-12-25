@@ -1,7 +1,7 @@
 # Medusa Google Sheets Sync
 
 [![CI](https://github.com/abhi1693/medusa-google-sheets-sync/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/abhi1693/medusa-google-sheets-sync/actions/workflows/ci.yml)
-[![Medusa 2.22.4](https://img.shields.io/badge/Medusa-2.22.4-7c3aed)](https://docs.medusajs.com/)
+[![Medusa 2.25.4](https://img.shields.io/badge/Medusa-2.25.4-7c3aed)](https://docs.medusajs.com/)
 [![MIT license](https://img.shields.io/github/license/abhi1693/medusa-google-sheets-sync)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-abhi1693-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/abhi1693)
 
@@ -18,7 +18,7 @@ In **Settings → Google Sheets Sync**, **Store to Sheet** fills an empty tab an
 
 ## Install
 
-Version 0.0.3 targets Medusa **2.22.4**, Medusa UI **4.2.11**, React **18.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
+Version 0.0.3 targets Medusa **2.25.4**, Medusa UI **4.3.11**, React **19.3.1** and Node **22.22.0 or newer**. The integration uses the PostgreSQL-backed pricing and inventory modules. Configure the same plugin on the API and workers, with a shared Medusa locking provider across processes.
 
 ```sh
 npm install @abhi1693/medusa-google-sheets-sync@0.0.3
