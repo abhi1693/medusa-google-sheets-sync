@@ -1275,7 +1275,11 @@ var LEGACY_POLICY_INJECTION_ZONES = [
 ];
 var POLICY_INJECTION_ZONES = ["policy.details", "policy.list"];
 var AUDIT_LOG_INJECTION_ZONES = ["audit_log.details", "audit_log.list"];
-var EVENT_INJECTION_ZONES = ["event.details", "event.list"];
+var EVENT_INJECTION_ZONES = [
+	"event.details",
+	"event.list",
+	"delivered_event.details"
+];
 var LEGACY_DRAFT_ORDER_INJECTION_ZONES = [
 	"draft_order.details.before",
 	"draft_order.details.after",
