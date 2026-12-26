@@ -69,7 +69,7 @@ test("uploaded credentials accept only Google service-account RSA keys", () => {
 })
 
 test("a missing service account or rejected key cannot verify editor access", async (t) => {
-  const { GoogleAuth } = require("google-auth-library")
+  const { GoogleAuth, JWT } = require("google-auth-library")
   const {
     Workbook,
     WorkbookUnavailable,
@@ -102,6 +102,14 @@ test("a missing service account or rejected key cannot verify editor access", as
       (e) => e instanceof WorkbookUnavailable && message.test(e.message)
     )
     assert.equal(request.mock.callCount(), 1)
+    const client = await request.mock.calls[0].this.getClient()
+    assert.ok(client instanceof JWT)
+    assert.equal(client.email, "fixture@example.test")
+    assert.equal(client.key, "fixture")
+    assert.deepEqual(client.scopes, [
+      "https://www.googleapis.com/auth/spreadsheets",
+      "https://www.googleapis.com/auth/drive.metadata.readonly",
+    ])
     request.mock.restore()
   }
 })

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0
+
+Update Medusa and Google authentication dependencies. [Release and upgrade notes](docs/releases/0.1.0.md)
+
 ## 0.0.11
 
 Retry eligible failed writes on manual Sheet to Store imports. [Release and upgrade notes](docs/releases/0.0.11.md)

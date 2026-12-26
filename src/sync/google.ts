@@ -4,7 +4,7 @@ import { checkHeaders } from "./grid"
 import { googleScopes, oauthClient, type GoogleCredential } from "./oauth"
 import { columnIndex, columnLetter, defaultColumns } from "./columns"
 import { randomInt, randomUUID } from "node:crypto"
-import { GoogleAuth } from "google-auth-library"
+import { GoogleAuth, JWT } from "google-auth-library"
 import { cellValue, type Cell } from "./grid"
 import type { Backup, ExportPlan, SheetPlan, ResolvedOptions } from "./types"
 
@@ -70,7 +70,15 @@ export class Workbook {
     if ("refreshToken" in credentials) {
       this.auth = oauthClient()
       this.auth.setCredentials({ refresh_token: credentials.refreshToken })
-    } else this.auth = new GoogleAuth({ credentials, scopes: googleScopes })
+    } else {
+      this.auth = new GoogleAuth({
+        authClient: new JWT({
+          email: credentials.client_email,
+          key: credentials.private_key,
+          scopes: googleScopes,
+        }),
+      })
+    }
   }
   async checkActive() {
     const { data } = await this.auth
