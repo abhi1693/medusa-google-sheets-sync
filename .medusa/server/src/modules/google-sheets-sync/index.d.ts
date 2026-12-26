@@ -1,14 +1,28 @@
 import SheetSyncService from "./service";
 declare const _default: import("@medusajs/types").ModuleExports<typeof SheetSyncService> & {
     linkable: {
-        readonly sheetSyncEdit: {
+        readonly sheetSyncConfiguration: {
+            toJSON: () => {
+                serviceName: "googleSheetsSync";
+                field: "sheetSyncConfiguration";
+                linkable: "sheet_sync_configuration_id";
+                primaryKey: "id";
+            };
             id: {
+                serviceName: "googleSheetsSync";
+                field: "sheetSyncConfiguration";
+                linkable: "sheet_sync_configuration_id";
+                primaryKey: "id";
+            };
+        };
+        readonly sheetSyncEdit: {
+            toJSON: () => {
                 serviceName: "googleSheetsSync";
                 field: "sheetSyncEdit";
                 linkable: "sheet_sync_edit_id";
                 primaryKey: "id";
             };
-            toJSON: () => {
+            id: {
                 serviceName: "googleSheetsSync";
                 field: "sheetSyncEdit";
                 linkable: "sheet_sync_edit_id";
@@ -16,30 +30,16 @@ declare const _default: import("@medusajs/types").ModuleExports<typeof SheetSync
             };
         };
         readonly sheetSyncState: {
-            id: {
-                serviceName: "googleSheetsSync";
-                field: "sheetSyncState";
-                linkable: "sheet_sync_state_id";
-                primaryKey: "id";
-            };
             toJSON: () => {
                 serviceName: "googleSheetsSync";
                 field: "sheetSyncState";
                 linkable: "sheet_sync_state_id";
                 primaryKey: "id";
             };
-        };
-        readonly sheetSyncConfiguration: {
             id: {
                 serviceName: "googleSheetsSync";
-                field: "sheetSyncConfiguration";
-                linkable: "sheet_sync_configuration_id";
-                primaryKey: "id";
-            };
-            toJSON: () => {
-                serviceName: "googleSheetsSync";
-                field: "sheetSyncConfiguration";
-                linkable: "sheet_sync_configuration_id";
+                field: "sheetSyncState";
+                linkable: "sheet_sync_state_id";
                 primaryKey: "id";
             };
         };

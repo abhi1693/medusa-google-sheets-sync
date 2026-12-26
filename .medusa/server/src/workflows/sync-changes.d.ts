@@ -8,12 +8,12 @@ export declare const syncChangesWorkflow: import("@medusajs/framework/workflows-
     priceResult: import("../sync/types").SyncResult & import("@medusajs/framework/workflows-sdk").WorkflowDataProperties<import("../sync/types").SyncResult> & {
         config(config: {
             name?: string;
-        } & Omit<import("@medusajs/orchestration").TransactionStepsDefinition, "next" | "uuid" | "action">): import("@medusajs/framework/workflows-sdk").WorkflowData<import("../sync/types").SyncResult>;
+        } & import("@medusajs/framework/types").WorkflowStepConfig): import("@medusajs/framework/workflows-sdk").WorkflowData<import("../sync/types").SyncResult>;
     } & import("@medusajs/framework/workflows-sdk").StepFunctionReturnConfig<import("../sync/types").SyncResult>;
     stockResult: import("../sync/types").SyncResult & import("@medusajs/framework/workflows-sdk").WorkflowDataProperties<import("../sync/types").SyncResult> & {
         config(config: {
             name?: string;
-        } & Omit<import("@medusajs/orchestration").TransactionStepsDefinition, "next" | "uuid" | "action">): import("@medusajs/framework/workflows-sdk").WorkflowData<import("../sync/types").SyncResult>;
+        } & import("@medusajs/framework/types").WorkflowStepConfig): import("@medusajs/framework/workflows-sdk").WorkflowData<import("../sync/types").SyncResult>;
     } & import("@medusajs/framework/workflows-sdk").StepFunctionReturnConfig<import("../sync/types").SyncResult>;
     saved: {
         patched: number;
@@ -24,7 +24,7 @@ export declare const syncChangesWorkflow: import("@medusajs/framework/workflows-
     }> & {
         config(config: {
             name?: string;
-        } & Omit<import("@medusajs/orchestration").TransactionStepsDefinition, "next" | "uuid" | "action">): import("@medusajs/framework/workflows-sdk").WorkflowData<{
+        } & import("@medusajs/framework/types").WorkflowStepConfig): import("@medusajs/framework/workflows-sdk").WorkflowData<{
             patched: number;
             added: number;
         }>;
@@ -39,7 +39,7 @@ export declare const syncChangesWorkflow: import("@medusajs/framework/workflows-
     }> & {
         config(config: {
             name?: string;
-        } & Omit<import("@medusajs/orchestration").TransactionStepsDefinition, "next" | "uuid" | "action">): import("@medusajs/framework/workflows-sdk").WorkflowData<{
+        } & import("@medusajs/framework/types").WorkflowStepConfig): import("@medusajs/framework/workflows-sdk").WorkflowData<{
             issues: number;
         }>;
     } & import("@medusajs/framework/workflows-sdk").StepFunctionReturnConfig<{

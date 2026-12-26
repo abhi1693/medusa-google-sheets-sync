@@ -23,8 +23,6 @@ export declare function status(scope: MedusaContainer): Promise<{
     issues: import("./types").Issue[];
 }>;
 export declare function adminStatus(req: AuthenticatedMedusaRequest): Promise<{
-    canPush: boolean;
-    canPull: boolean;
     configured: boolean;
     automatic: boolean;
     initialized: boolean;
@@ -44,6 +42,8 @@ export declare function adminStatus(req: AuthenticatedMedusaRequest): Promise<{
         time: string;
     }[];
     issues: import("./types").Issue[];
+    canPush: boolean;
+    canPull: boolean;
 }>;
 export declare function synchronize(scope: MedusaContainer, direction: "push" | "pull" | "reconcile" | "store-event", cancelExport?: string, trigger?: {
     notificationId?: string;

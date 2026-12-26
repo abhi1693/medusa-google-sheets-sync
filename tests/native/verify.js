@@ -211,7 +211,7 @@ exports.default = async function verify({ container }) {
     name: "Warehouse",
   })
   const second = await stock.createStockLocations({ name: "Other" })
-  const { readSettings, changeSettings, runtime } = require(
+  const { readSettings, changeSettings, runtime, locked } = require(
     path.join(root, ".medusa/server/src/sync/settings")
   )
   const initial = await readSettings(container)
@@ -769,22 +769,28 @@ exports.default = async function verify({ container }) {
   )
   assert.equal(createdPrice.price, 45477)
   assert.ok(createdPrice.priceId)
-  row()[1] = { userEnteredValue: { numberValue: 1.234 } }
-  const activeBinding = (await runtime(container)).id
-  const [heldRecord] = await service.listSheetSyncStates({ id: activeBinding })
-  heldRecord.data.issues = [
-    {
-      sku: "001",
-      field: "price",
-      value: 1.234,
-      attempts: 3,
-      message:
-        "Store update could not be verified. Check the worker logs and verify the store value.",
-    },
-  ]
-  await service.updateSheetSyncStates({
-    id: activeBinding,
-    data: heldRecord.data,
+  // The catalog subscriber can reconcile between awaits. Publish the held
+  // issue and the matching simulated sheet edit under the same sync lock.
+  await locked(container, async () => {
+    row()[1] = { userEnteredValue: { numberValue: 1.234 } }
+    const activeBinding = (await runtime(container)).id
+    const [heldRecord] = await service.listSheetSyncStates({
+      id: activeBinding,
+    })
+    heldRecord.data.issues = [
+      {
+        sku: "001",
+        field: "price",
+        value: 1.234,
+        attempts: 3,
+        message:
+          "Store update could not be verified. Check the worker logs and verify the store value.",
+      },
+    ]
+    await service.updateSheetSyncStates({
+      id: activeBinding,
+      data: heldRecord.data,
+    })
   })
   const priorRuns = (await executions()).length
   await runScheduled()

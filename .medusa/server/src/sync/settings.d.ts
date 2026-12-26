@@ -90,10 +90,10 @@ export declare function changeSettings(scope: MedusaContainer, body: unknown, ve
     saved?: undefined;
     revision?: undefined;
 } | {
-    saved: boolean;
-    revision: number;
     verified?: undefined;
     tabName?: undefined;
     verifiedAt?: undefined;
+    saved: boolean;
+    revision: number;
 }>;
 export {};

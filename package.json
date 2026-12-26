@@ -1,6 +1,6 @@
 {
   "name": "@abhi1693/medusa-google-sheets-sync",
-  "version": "0.0.11",
+  "version": "0.1.0",
   "description": "Sync Google Sheets edits with Medusa variant prices and location stock, with manual exports and optional two-way updates.",
   "repository": {
     "type": "git",
@@ -37,36 +37,37 @@
     "check:package": "node scripts/check-package.mjs"
   },
   "peerDependencies": {
-    "@medusajs/framework": "2.22.4",
-    "@medusajs/medusa": "2.22.4",
-    "@medusajs/admin-sdk": "2.22.4",
-    "@medusajs/js-sdk": "2.22.4",
-    "@medusajs/ui": "4.2.11",
-    "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "@medusajs/framework": "^2.25.4",
+    "@medusajs/medusa": "^2.25.4",
+    "@medusajs/admin-sdk": "^2.25.4",
+    "@medusajs/js-sdk": "^2.25.4",
+    "@medusajs/ui": "^4.3.11",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "dependencies": {
-    "google-auth-library": "11.3.4"
+    "google-auth-library": "11.4.1"
   },
   "devDependencies": {
-    "@medusajs/framework": "2.22.4",
-    "@medusajs/medusa": "2.22.4",
-    "@medusajs/admin-sdk": "2.22.4",
-    "@medusajs/js-sdk": "2.22.4",
-    "@medusajs/ui": "4.2.11",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "typescript": "5.9.3",
-    "@types/react": "18.3.31",
-    "@types/react-dom": "18.3.7",
-    "@types/node": "24.19.2",
-    "@swc/core": "1.16.22",
-    "prettier": "3.10.2",
-    "vite": "7.3.7",
+    "@medusajs/framework": "2.25.5",
+    "@medusajs/medusa": "2.25.5",
+    "@medusajs/admin-sdk": "2.25.5",
+    "@medusajs/js-sdk": "2.25.5",
+    "@medusajs/ui": "4.3.12",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.1.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/node": "24.19.5",
+    "@swc/core": "1.16.32",
+    "prettier": "3.10.3",
+    "vite": "8.4.6",
     "ts-node": "10.9.2",
-    "@medusajs/cli": "2.22.4",
-    "@medusajs/dashboard": "2.22.4",
-    "pg": "8.23.1"
+    "@medusajs/cli": "2.25.5",
+    "@medusajs/dashboard": "2.25.5",
+    "pg": "8.23.1",
+    "@typescript/typescript6": "6.0.2"
   },
   "engines": {
     "node": ">=22.22.0"
@@ -102,19 +103,18 @@
         "docs/releases/0.0.3.md",
         ".medusa/server/src/modules/google-sheets-sync/index.js",
         ".medusa/server/src/api/hooks/google-sheets-sync/route.js",
-        ".medusa/server/src/jobs/reconcile-google-sheet.js"
+        ".medusa/server/src/jobs/reconcile-google-sheet.js",
+        "docs/releases/0.1.0.md"
       ]
     }
   },
   "overrides": {
-    "bullmq": {
-      "uuid": "11.1.1"
+    "@mapbox/node-pre-gyp": {
+      "tar": "8.2.1"
     },
-    "glob": "14.0.7",
-    "i18next": "26.7.2",
-    "react-router-dom": "7.18.7",
     "@rushstack/node-core-library": {
-      "ajv": "8.20.0"
+      "ajv": "8.21.0",
+      "semver": "7.8.6"
     }
   }
 }
